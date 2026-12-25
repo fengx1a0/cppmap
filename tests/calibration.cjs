@@ -138,11 +138,21 @@ async function exercise(engine,url){
   }
   async function force(maximumAge=0){
     stage='force';
-    const previous=await count();
+    // A 2.5 s automatic poll can fire while Playwright waits for the
+    // button to become stable. Count from the actual first click, before
+    // the app handles it. A duplicate call during either tap still fails.
+    await p.evaluate(()=>{
+      inputs.beforeTap=null;
+      window.addEventListener('click',e=>{
+        if(e.target.closest('[data-act="navForce"]'))inputs.beforeTap=inputs.calls.length;
+      },{capture:true,once:true});
+    });
     await button('navForce').tap();
     await button('navForce').tap({force:true});
-    assert.equal(await count(),previous+1,'two quick taps should issue one fresh request');
-    const options=await p.evaluate(()=>inputs.calls.at(-1).options);
+    const [previous,total,options]=await p.evaluate(()=>[inputs.beforeTap,inputs.calls.length,inputs.calls.at(-1).options]);
+    assert.notEqual(previous,null,'missing calibration tap');
+    assert.equal(total,previous+1,'two quick taps should issue one fresh request');
+    assert.equal(options.timeout,5000);
     assert(options.enableHighAccuracy);
     assert.equal(options.maximumAge,maximumAge);
     assert.equal(await p.locator('.pagehead h2').innerText(),'正在导航');

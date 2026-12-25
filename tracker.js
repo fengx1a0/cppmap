@@ -161,7 +161,7 @@
       running:false, route:null, p:null, progress:0, heading:null,
       source:'waiting', radius:0, lastFix:null, measuredAt:0, reason:'',
       arrived:false, near:false, lost:false, paused:false, uncertain:false,
-      holding:false, caution:false
+      holding:false, caution:false, confirmStops:false
     };
     const notice=walkingNotice(state);
     let anchorAt = 0, lastReading = 0, lastStep = 0, walked = 0, stepCount = 0;
@@ -170,7 +170,7 @@
     let initialRadius = 0, manualBase = false, selectedRoute = null, stillAccuracy = 0;
     let heldSince=0, unplaced=0, confirmedSign=0, confirmedAt=0;
     let gyroAt=0, gyroSign=0, gyroSteps=0, blindMeters=0, requireDirection=false;
-    let rejected=null, detour=null;
+    let rejected=null, detour=null, suspect=null, lastSample=null;
 
     function resetCourse() {
       forwardSteps = reverseSteps = mismatch = 0;
@@ -189,10 +189,13 @@
       state.holding=requireDirection=false;
     }
     function anchor(p, now, radius, source, trusted=true) {
-      rejected=detour=null;
+      rejected=detour=suspect=null;
       manualBase=source==='manual';
       anchorAt = now; initialRadius = radius; walked = 0;
-      if (source !== 'gps') freshWalk(now);
+      if (source !== 'gps') {
+        lastSample=manualBase?null:{p,steps:stepCount};
+        freshWalk(now);
+      }
       heldSince=unplaced=0;
       if(trusted){blindMeters=0;requireDirection=false}
       Object.assign(state, {p:p.slice(0, 2), measuredAt:now, radius, source, lost:false,
@@ -291,7 +294,7 @@
     }
     function revoke(){
       freshWalk(0);
-      rejected=detour=null;
+      rejected=detour=suspect=lastSample=null;
       // Drop the position and any automatically rerouted path derived from
       // it. An explicitly confirmed landmark may still support step counting.
       jump=arrival=strideAnchor=stride=state.lastFix=null;
@@ -365,7 +368,11 @@
         if(rejected)rejected.walk=null;
         return at;
       }
-      return rejected?.since??(jump && at-jump.at<=8500 ? jump.at : at);
+      const first=rejected?.since??(jump && at-jump.at<=8500 ? jump.at : at);
+      // A slow provider can repeat an impossible point even on a straight
+      // aisle. A new anchor, a real gap or displacement breaks the run.
+      if(!suspect || distance(suspect.p,p)>=2.5)suspect={p,at:first};
+      return min(first,suspect.at);
     }
     function reachable(p,at,first,acrossWall,quiet) {
       const old=state.p;
@@ -411,6 +418,9 @@
       const raw=geo.project(c.latitude,c.longitude);
       if(!raw.every(finite)){arrival=null;return false}
       const acc=c.accuracy;
+      // Measure silence from the previous report, including rejected ones.
+      // A resumed provider must still pass the normal legal travel checks.
+      if(at-lastReading>45000)suspect=null;
       lastReading=at;
       // A callback queued before the restart cannot locate this new leg.
       if(state.holding && (at<heldSince || lastStep-at>1200))return false;
@@ -443,8 +453,31 @@
       }
       // Reject impossible travel before writing any new position or route.
       const reliable=state.measuredAt>0;
-      const acrossWall=state.p&&(!nav.validLeg(state.p,p)||!nav.straight(state.p,p,.18));
+      const old=state.p, d=old?distance(p,old):Infinity;
+      const acrossWall=old&&(!nav.validLeg(old,p)||!nav.straight(old,p,.18));
+      const trustedAnchor=!manualBase && state.lastFix?.at===anchorAt;
+      const stationary=quiet && stillAccuracy && acc>=stillAccuracy*.6;
+      const hold=stationary?min(18,1.5*min(acc,stillAccuracy)):min(3,acc*.55);
+      // A stationary report cannot establish an irreversible crossing.
+      // Also keep large jumps between stops out of the arrival and fix
+      // caches even when they would just fit the normal walking budget.
+      const drift=old && !acrossWall && quiet && lastStep<=anchorAt &&
+        (!nav.validLeg(p,old) || (trustedAnchor && stationary && d>=max(12.5,hold)));
       const sampled=min(at,now), observed=observationTime(p,sampled,quiet,acc);
+      if(drift && observed-anchorAt<=45000)return rejectPosition(sampled);
+      // Compare provider coordinates before snapping to the route. Even a
+      // coarse provider can refresh just the timestamp on every footstep.
+      const repeated=lastSample && distance(lastSample.p,raw)<.05;
+      const stepping=state.running && !state.paused && !state.holding && old && now-lastStep<=2500;
+      if(repeated && d>=.5){
+        if(stepping && state.source==='steps' && (forwardSteps>=2 || reverseSteps>=3) &&
+            (walked>=1 || stepCount-lastSample.steps>=3))lastSample.frozen=true;
+        // A stop close to the old point can be a genuine return. A stale
+        // coordinate far behind cannot restart a paused walk.
+        if(lastSample.frozen && (stepping || d>clamp(acc,3,10))){
+          lose('jump');return false;
+        }
+      }
       if(!reachable(p,sampled,observed,acrossWall,quiet))return rejectPosition(sampled);
       // Do not age out a pending wall check just by resending the same
       // coordinates or suspending the position provider.
@@ -453,7 +486,6 @@
       // Step evidence can span several high-frequency watch callbacks.
       // A lone fix must not undo a walk or choose a different aisle. Let
       // precise observations take over again after a break in the walk.
-      const stepping=state.running && !state.paused && !state.holding && state.p && now-lastStep<=2500;
       const recent=stepping &&
         (at-anchorAt<=8500 || (acc>10 && state.lastFix && at-state.lastFix.at<=45000));
       const direction=recent && forwardSteps>=2 ? 1 : recent && reverseSteps>=3 ? -1 : 0;
@@ -470,7 +502,7 @@
         abs(projection.d-state.progress)>12 || direction*(projection.d-state.progress)<-rollback);
       // A second independent fix can place the visitor in another corridor.
       // Never draw a direct segment between opposite sides of a wall.
-      const large=state.p && distance(p,state.p)>max(36,2*acc+state.radius+3*(now-state.measuredAt)/1000);
+      const large=old && d>max(36,2*acc+state.radius+3*(now-state.measuredAt)/1000);
       if (state.p && reliable && ((acrossWall&&closeInTime) ||
           (!state.paused && now-state.measuredAt<16000 && (conflict||large)))) {
         const agrees=jump && at-jump.at<=12000 && distance(p,jump.p)<=max(7,min(acc,14)) &&
@@ -485,18 +517,15 @@
       const first=!state.p||state.paused;
       jump=null;
       if(!recent)resetCourse();
+      if(!repeated || lastSample.frozen)lastSample={p:raw,steps:stepCount};
       if (acc<=15) state.lastFix={p,at,accuracy:acc};
       if (finite(c.heading)&&c.heading>=0&&c.heading<360&&finite(c.speed)&&c.speed>.65)
         state.heading=geo.bearing(c.heading);
-      const old=state.p;
-      const d=old?distance(p,old):Infinity;
       // Two consecutive explicit stops and no intervening steps allow more
       // jitter than a missing speed. A better fix, a new zone or resumed
       // movement must be able to release the hold immediately.
       const continuous=old&&!acrossWall&&!state.lost&&!state.paused&&!state.holding&&
         at-anchorAt<=8500&&K.zoneAt(...old)===K.zoneAt(...p);
-      const hold=quiet&&stillAccuracy&&acc>=stillAccuracy*.6
-        ?min(18,1.5*min(acc,stillAccuracy)):min(3,acc*.55);
       const settled=continuous && state.source==='gps' &&
         d<hold && (!finite(c.speed)||c.speed<.45);
       stillAccuracy=quiet&&!moving?acc:0;
@@ -541,7 +570,7 @@
       // circles of the planned endpoints overlap, let the visitor confirm.
       const closeEnough = dist<=min(5,max(3,acc*.6)) && remaining<=6;
       const tooShort = originalDistance <= 2*quality;
-      if (acc<=10 && closeEnough && !tooShort && !checkSign.has(r.to.k) &&
+      if (!state.confirmStops && acc<=10 && closeEnough && !tooShort && !checkSign.has(r.to.k) &&
           K.zoneAt(...mapped)===K.zoneAt(r.to.at[0],r.to.at[1]) &&
           nav.validLeg(mapped,r.to.at) && nav.straight(mapped,r.to.at,.18)) {
         if(!arrival || at-arrival>8500)arrival=at;

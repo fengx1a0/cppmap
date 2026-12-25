@@ -211,7 +211,8 @@ function create(M,s,ui){
   const {local,cloud,damaged,badDevice,backupIssue} = store.status();
   // A normal write also waits briefly before syncing. Keep the rows still.
   const warn = !local || damaged || badDevice || backupIssue || cloud === 'error' || (cloud === 'pending' && navigator.onLine === false);
-  return wrap(top + (halls.length > 1 ? bar(nav,'wishHall',h) : '') + (warn ? storagePanel() : '') +
+  const trip = current.length ? btn('tripOpen','<span>'+ico('path')+'规划路线</span><small>多选心愿 · 自定起点'+ico('right')+'</small>','tripEntry') : '';
+  return wrap(top + trip + (halls.length > 1 ? bar(nav,'wishHall',h) : '') + (warn ? storagePanel() : '') +
    body + more(scope.length) + (warn ? '' : storagePanel()));
  }
 
@@ -474,7 +475,7 @@ function create(M,s,ui){
    case 'wishMerge':merge(w);break;
   }
  }
- return {list,editor,action,save,products,point,storageNote};
+ return {list,editor,action,save,products,point,points,label,storageNote,codec};
 }
 window.CPWish = {create};
 })(window);

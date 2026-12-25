@@ -1,0 +1,63 @@
+/* Reuse the map's card, tab strip, drawer, preferences and navigation controls. */
+#app .tripEntry{display:flex;justify-content:space-between;align-items:center;width:calc(100% - 12px);margin:8px 6px 5px;padding:0 12px;min-height:44px;border-radius:12px;background:#e8f3f8;color:#174e70;white-space:nowrap}
+.tripEntry span,.tripEntry small{display:flex;align-items:center}
+.tripEntry span{font-size:14px;font-weight:720}
+.tripEntry span .ico{height:18px;width:18px;margin-right:6px}
+.tripEntry small{font-size:12px;font-weight:500;color:#426779}
+.tripEntry small .ico{height:15px;width:15px;margin-left:3px}
+.tripEntry+.filterbar{padding:3px 6px 1px}
+#app .tripEntry+.filterbar button{height:40px;margin-bottom:2px;border-radius:20px}
+#app .tripCard .pagehead .mini{min-height:34px;padding-inline:12px}
+#app .tripCard .btnrow button{min-width:0}
+#app .tripCard .btnrow button:disabled{color:#888d8a;background:#eef1f0;cursor:default}
+#app.phone #panel.tripSelecting:not(.freeSheet){max-height:min(75%,calc(100% - var(--top) - 108px))}
+#app .tripSelecting .filterbar{padding:7px 15px 1px}
+#app .tripSelecting .filterbar button{min-height:35px;margin-bottom:4px}
+.tripHint,.tripTarget,.tripBusy,.tripWaiting{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;min-height:44px;margin:6px 4px;background:#fff5d8;color:#674d0e;font-size:12px;line-height:1.45}
+.tripHint b,.tripTarget small{flex:none;font-variant-numeric:tabular-nums}
+.tripHint b{font-size:14px;color:var(--ink)}
+.tripHint span,.tripTarget b,.tripName b,.tripName em,.tripName small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
+.tripHint span{padding-left:9px;border-left:1px solid #e5d69d}
+.tripChoice,.tripStop{display:flex;align-items:center;min-height:58px;position:relative;width:100%;border-radius:0}
+.tripChoice+.tripChoice{border-top:1px solid var(--line)}
+.tripChoice>button:first-child,.tripStop{justify-content:flex-start;text-align:left;flex:1;min-width:0;min-height:56px;padding:7px 6px}
+.tripCheck{flex:none;display:flex;align-items:center;justify-content:center;width:21px;height:21px;border-radius:7px;border:1.5px solid #8096a0;background:white;margin:0 12px 0 2px}
+.tripCheck .ico{width:16px;height:16px;stroke-width:2.5}
+.tripChoice [aria-checked=true] .tripCheck{background:#11856e;color:#fff;border-color:#11856e}
+.tripName{flex:1;min-width:0;text-align:left;line-height:1.5}
+.tripName b{font-size:14px;color:var(--ink);font-weight:680}
+.tripName small,.tripName em{font-size:12px;color:#556e7d;margin-top:1px;font-style:normal}
+.tripName em{color:#865a0b}
+.tripFirst{flex:none;margin:0 5px 0 4px;background:#edf3f5;color:#284d61;font-size:12px;font-weight:650;min-width:68px;min-height:38px}
+.origin .tripFirst{background:#e2f6ef;color:#07664f}
+.tripFirst i{height:10px;width:10px;border:3px solid #11967d;border-radius:50%;margin-right:5px}
+.tripNote{margin:6px 6px 5px;color:#536c7b;font-size:12px;line-height:1.56}
+.tripWarning{margin:6px 4px;padding:9px 10px;border-radius:9px;background:#fff2d8;color:#8c4c05;font-size:13px;line-height:1.5}
+.tripList{padding:0 2px}
+.tripList .tripStop{border-radius:11px;min-height:54px}
+.tripStop.pointed{background:#fff7dd}
+.tripStop:not(:last-child):after{content:"";position:absolute;top:50%;bottom:-50%;left:18px;border-left:2px solid #b5d6fa}
+.tripNum{position:relative;flex:none;z-index:1;min-width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;border-radius:9px;background:#2074db;color:white;font:700 13px/1 Arial,sans-serif;margin:0 12px 0 0;box-shadow:0 0 0 3px #fff}
+.tripStop.origin .tripNum{background:#0a8c73}
+.tripStop.destination .tripNum{background:#e65737}
+.tripStop>small{color:#4f6776;white-space:nowrap;line-height:1.5;font-size:12px;margin-left:6px;font-weight:600}
+.tripStop.origin>small{color:#087458}
+.tripStop>.ico{width:16px;height:16px;color:#92a4ab;margin-left:3px}
+#app .tripCard .summary{align-items:baseline}
+.tripTarget{background:#f1f5f6;color:var(--ink);padding:9px 10px}
+.tripTarget span{padding:4px 8px;flex:none;color:white;background:#1775da;font-weight:700;border-radius:7px}
+.tripTarget b{flex:1;font-size:15px}
+.tripTarget small{font-size:12px;color:#456377}
+.tripWaiting,.tripBusy{justify-content:space-between;background:#e8f3f8;color:#184e6d;font-size:13px}
+.tripBusy{padding:17px 12px}
+.tripBusy b{flex:1}
+.tripBusy span{font-variant-numeric:tabular-nums}
+.tripWaiting button{flex:none;background:white}
+#app .tripCard .navNextLine .mini{padding:0 9px;white-space:nowrap;flex:none;min-height:36px}
+#app.largeText .tripCard .tripName b,#app.largeText .tripCard .tripTarget b{font-size:16px}
+#app.largeText .tripCard :is(.tripName small,.tripName em,.tripNote,.tripHint span){font-size:14px}
+#app.landscape .tripCard .tripHint,#app.landscape .tripCard .tripTarget{min-height:37px;padding:6px 10px;margin-top:2px}
+#app.tinyWish .tripCard .tripTarget{padding:7px 8px;gap:6px}
+#app.tinyWish .tripCard .navNextLine .mini{font-size:12px;padding:0 7px;margin-inline:2px}
+#app.tinyWish .tripCard .summary small{font-size:11px}
+#app.tinyWish .tripEntry{padding-inline:10px}

@@ -31,7 +31,7 @@ var icons={
 function ico(n){return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">'+(icons[n]||icons.service)+'</svg>'}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function btn(a,body,cl,id,title){
- const pressed=['tab','filter','expoHall','sealhall','wishHall','searchHall','searchKind','wcGender','wcAccess','accessView','accessType','accessOrigin'].includes(a)
+ const pressed=['tab','filter','expoHall','sealhall','wishHall','tripHall','searchHall','searchKind','wcGender','wcAccess','accessView','accessType','accessOrigin'].includes(a)
   ?' aria-pressed="'+/\b(chosen|on|active)\b/.test(cl||'')+'"':'';
  return '<button'+pressed+' data-act="'+a+'" class="'+(cl||'')+'"'+(id!=null?' data-id="'+esc(id)+'"':'')+(title?' title="'+esc(title)+'" aria-label="'+esc(title)+'"':'')+'>'+body+'</button>'}
 function head(txt,more,action){return '<div class="pagehead">'+btn(action||'back',ico('left'),'quiet',null,'返回')+'<h2>'+esc(txt)+'</h2>'+(more||'')+'</div>'}
@@ -79,7 +79,7 @@ function list(arr,s,hint){
  return wrap((hint||'')+arr.slice(0,limit).map(row).join('')+(arr.length>limit?btn('more','查看更多（余 '+(arr.length-limit)+' 项）'+ico('right'),'action'):''))
 }
 
-let wishes;
+let wishes,trips;
 function accessLink(id){
  return btn('access','<span><b>CP33</b> 入场指引</span><small>路线与停车 '+ico('right')+'</small>','accessLink',id)
 }
@@ -272,7 +272,16 @@ function originPrompt(s){
  const buttons=btn('originChoose','手选起点',waiting||retry?'gray':'accent')+retry;
  return {box,footer:'<div class="btnrow">'+buttons+'</div>'};
 }
+function steps(r){
+ return '<div class="steps">'+r.stops.map(function(q,n){
+  var delta=n?Math.round(q.d-r.stops[n-1].d):0;
+  var tag=q.hall?'<em class="doorKind'+(q.main?' primary':'')+'">'+(q.main?'主门':'普通门')+'</em>':'';
+  var sign=btn('step','<i></i><b>'+esc(q.label)+tag+'</b><small>'+(n?delta+' 米':'出发')+'</small>','step',String(n));
+  return '<div class="stop">'+sign+'</div>'
+ }).join('')+'</div>';
+}
 function journey(s){
+ if(s.trip)return trips.page();
  const loc=s.loc||{},tracking=!!loc.guiding,arrived=!!loc.arrival;
  const a=s.from,b=s.to,r=(tracking||arrived)&&loc.track?.route||s.route;
  const current=tracking&&loc.track?.p;
@@ -303,12 +312,7 @@ function journey(s){
  const remain=arrived?0:Math.round(r.dist);
  const force=tracking?btn('navForce',ico('refresh')+'强制校准','mini navForce'):'';
  var sm='<div class="summary">'+(tracking?'<small>剩余</small>':'')+'<strong>'+remain+'</strong><small>米</small><span>'+(arrived?'已到达附近':'约 '+r.minutes+' 分钟')+'</span>'+force+'</div>';
- var list='<div class="steps">'+r.stops.map(function(q,n){
-  var delta=n?Math.round(q.d-r.stops[n-1].d):0;
-  var tag=q.hall?'<em class="doorKind'+(q.main?' primary':'')+'">'+(q.main?'主门':'普通门')+'</em>':'';
-  var sign=btn('step','<i></i><b>'+esc(q.label)+tag+'</b><small>'+(n?delta+' 米':'出发')+'</small>','step',String(n));
-  return '<div class="stop">'+sign+'</div>'
- }).join('')+'</div>'+intro('点步骤可看地图位置。按每分钟 66 米估算，不含排队时间。');
+ var list=steps(r)+intro('点步骤可看地图位置。按每分钟 66 米估算，不含排队时间。');
  const footer=window.CPNavUI.footer(s,btn,ico);
  const notice='<p class="routeNotice'+(notices.length?' warn':'')+'">'+esc(detail)+'</p>';
  let body=start+sm+notice+list;
@@ -345,7 +349,7 @@ function about(s){
  '<strong>逛展地图 · AisleMap</strong><p class="mapCredit">原版应用「小多web」由多不会（duobuhui）制作。本版由 fengx1a0 改编维护。</p>'+
  '<p class="mapCredit">场馆坐标参考 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>'+
  '<strong>离线使用</strong><p>地图、搜索、入场图和步行路线已经加载。请在入场前打开并保留页面。</p><p id="offlineState">'+esc(M.offlineText)+'</p>'+
- '<strong>心愿单</strong><p>点星标收藏地点，在心愿单里写备注、标记已逛，或复制分享码发给朋友。收到后选择「粘贴分享码」导入。</p><p>'+esc(wishes.storageNote())+'。</p></div>')
+ '<strong>心愿单</strong><p>点星标收藏地点，在心愿单里写备注、标记已逛，或复制分享码发给朋友。点「规划路线」可多选地点并指定起点，开始导航后才会从当前位置接入。收到后选择「粘贴分享码」导入。</p><p>'+esc(wishes.storageNote())+'。</p></div>')
 }
 function page(s){
  s.featured=null;
@@ -360,6 +364,10 @@ function page(s){
 }
 
 M.ui={icon:ico,btn,menu,page,esc,
+ createTrip(s,tools){
+  trips=window.CPTrip.create(M,s,Object.assign({btn,ico,esc,wrap,head,bar,section,preferences,steps,wishes},tools));
+  return trips;
+ },
  createWishes(s,tools){
   wishes=window.CPWish.create(M,s,Object.assign({btn,ico,esc,wrap,head,bar,section,intro,quick},tools));
   return wishes;

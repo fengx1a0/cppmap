@@ -202,6 +202,8 @@ function decorate(c,v,state){
  var active=state.loc&&state.loc.guiding?state.loc.track:null;
  if(active)pl=active.route;
  if(state.loc&&state.loc.arrival)pl=null;
+ const trip=state.mode==='plan'&&state.trip?.plan;
+ if(trip)pl=trip;
  var boxes=[],hits=[],seen=Object.create(null),boundLeft=Math.max(0,v.cx-v.vw*.5-14),boundBottom=Math.min(h,v.cy+v.vh*.5+10),focus=M.hallAt(v.x,v.y);
  c.textAlign='center';c.textBaseline='middle';c.lineJoin='round';c.lineCap='round';
  function size(n,weight){c.font=(weight||650)+' '+n+'px'+font}
@@ -219,22 +221,45 @@ function decorate(c,v,state){
   if(shade){c.shadowBlur=0;c.shadowOffsetY=0;c.shadowColor='rgba(0,0,0,0)'}
  }
  function mark(x,y,cl,r){disk(x,y,r+1.8,white);disk(x,y,r,cl)}
+ // A small screen grid keeps names and background labels off the route
+ // without testing every label against each leg of a long itinerary.
+ const cols=Math.ceil(w/8),cells=trip&&new Uint8Array(cols*Math.ceil(h/8));
+ function outside(a,b){
+  return Math.max(a[0],b[0])<0||Math.min(a[0],b[0])>w||Math.max(a[1],b[1])<0||Math.min(a[1],b[1])>boundBottom
+ }
+ function reserveLine(a,b){
+  if(outside(a,b))return;
+  const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/5);
+  for(let i=0;i<n;i++){
+   const x=a[0]+dx*i/n,y=a[1]+dy*i/n;
+   if(x>=0&&x<w&&y>=0&&y<h)cells[Math.floor(y/8)*cols+Math.floor(x/8)]=1
+  }
+ }
+ function crossesLine(x,y,w,h){
+  for(let i=Math.max(0,Math.floor(y/8));i<(y+h)/8;i++){
+   for(let j=Math.max(0,Math.floor(x/8));j<cols&&j<(x+w)/8;j++)if(cells[i*cols+j])return true
+  }
+  return false
+ }
+ function vacant(x,y,w,h,gap,skip){
+  for(var j=0;j<boxes.length;j++){
+   var b=boxes[j];
+   if(b!==skip&&x<b[2]+gap&&x+w>b[0]-gap&&y<b[3]+gap&&y+h>b[1]-gap)return false
+  }
+  return true
+ }
  function register(p,x,y,w,h,priority,gap,action){
   if(x+w<boundLeft||x>v.w||y>boundBottom||y+h<0)return false;
-  if(!priority){
-   for(var j=0;j<boxes.length;j++){
-    var b=boxes[j],s=gap||3;
-    if(x<b[2]+s&&x+w>b[0]-s&&y<b[3]+s&&y+h>b[1]-s)return false
-   }
-  }
+  if(!priority&&!vacant(x,y,w,h,gap||3))return false;
+  if(cells&&!priority&&action!=='tripSpot'&&crossesLine(x,y,w,h))return false;
   var q=[x,y,x+w,y+h,p,action];
   boxes.push(q);if(p){hits.push(q);seen[p.id]=1}
-  return true
+  return q
  }
  function text(str,x,y,cl,z){if(z){c.lineWidth=z;c.strokeStyle='rgba(255,255,255,.93)';c.strokeText(str,x,y)}color(cl);c.fillText(str,x,y)}
  function limited(str,n){return str.length>n+1?str.slice(0,n)+'…':str}
  function pos(p){return v.at(p)}
- const marker=window.CPNavUI?.marker(state);
+ const marker=(!trip||state.loc?.guiding)&&window.CPNavUI?.marker(state);
  if(marker){
   const [x,y]=pos(marker.point);
   register(null,x-21,y-21,42,42,true);
@@ -299,17 +324,34 @@ function decorate(c,v,state){
   if(['store','food','show','biz'].includes(p.k))return p.code+' '+p.name;
   return short(p);
  }
- function drawRoute(route){
-  var path=route.points.map(function(p){return pos(p,.21)}),th=k<1.4?5.3:k<5?6.5:8;
-  stroke(path,th+5,'rgba(37,86,113,.21)');stroke(path,th+3.4,white);stroke(path,th,blue);
-  if(active&&active.p&&active.progress>0){
-   const passed=path.filter((_,i)=>route.lens[i]<=active.progress);
-   passed.push(pos(active.p));stroke(passed,th,'#77a1ad');
+ function routeLine(route,track,fromLeg=0,future=false){
+  const path=[],th=k<1.4?5.3:k<5?6.5:8;
+  if(fromLeg){
+   for(let i=fromLeg;i<route.legs.length;i++){
+    const points=route.legs[i].points;
+    for(let j=i===fromLeg?0:1;j<points.length;j++)path.push(pos(points[j]))
+   }
+  }else for(const p of route.points)path.push(pos(p));
+  if(path.length<2)return path;
+  // Each leg joins the next at the same walkable point. Stroke the full
+  // polyline at once so casing and arrows don't restart at every booth.
+  c.beginPath();
+  path.forEach((p,i)=>{
+   c[i?'lineTo':'moveTo'](p[0],p[1]);
+   if(cells&&i)reserveLine(path[i-1],p)
+  });
+  function paint(width,col){c.lineWidth=width;c.strokeStyle=col;c.stroke()}
+  if(future){paint(th+1,white);paint(th-2,'#74adf3');return path}
+  paint(th+5,'rgba(37,86,113,.21)');paint(th+3.4,white);paint(th,blue);
+  if(track&&track.p&&track.progress>0){
+   const passed=path.filter((_,i)=>route.lens[i]<=track.progress);
+   passed.push(pos(track.p));stroke(passed,th,'#77a1ad');
   }
   var carry=29;
   for(var n=1;n<path.length;n++){
    var a=path[n-1],b=path[n],len=M.distance(a,b);
    if(!len)continue;
+   if(cells&&outside(a,b)){carry=((carry-len)%48+48)%48;continue}
    var dx=(b[0]-a[0])/len,dy=(b[1]-a[1])/len;
    for(;carry<len;carry+=48){
     var x=a[0]+carry*dx,y=a[1]+carry*dy;
@@ -318,18 +360,97 @@ function decorate(c,v,state){
    }
    carry-=len
   }
-  var close=M.distance(path[0],path[path.length-1])<150;
+  return path
+ }
+ function drawRoute(route){
+  var path=routeLine(route,active),close=M.distance(path[0],path[path.length-1])<150;
   if(!active||!active.p)pin(route.from,route.points[0],green,close?'起':'起 · '+routeLabel(route.from),'from',null,true);
   pin(route.to,route.points[route.points.length-1],red,close?'终':'终 · '+routeLabel(route.to),'to');
+  routeSteps(route)
+ }
+ function routeSteps(route){
   route.stops.slice(1,-1).forEach(function(s){
    var a=pos(s.p,.2);mark(a[0],a[1],blue,2.4);
    if(k<1.45||s.kind!=='door')return;
    tag({id:'',p:s.p},s.label+(s.main?' · 主门':''),{size:12,shift:18,cl:'#175aaf'})
   })
  }
- if(pl&&!(active&&['restricted','unroutable','outside'].includes(active.reason)))drawRoute(pl);
+ function drawTrip(){
+  const {order,legs=[]}=trip,last=order.length-1;
+  const arrived=state.loc?.arrival,guiding=!arrived&&state.loc?.guiding;
+  const current=arrived?last:guiding?state.trip.index||0:0;
+  const focused=state.trip.focus?order.findIndex(p=>p.id===state.trip.focus):-1;
+  const live=guiding&&!blocked&&active?.route;
+  if(!arrived){
+   // A live approach replaces only the leg into the current stop. While
+   // waiting for a fix, keep the original plan, never invent an approach.
+   const start=live||blocked?current:Math.max(0,current-1);
+   if(start<legs.length)routeLine(trip,null,start,!!live||blocked);
+   if(live)routeLine(live,active)
+  }
+  const badges=[],compact=order.length>12&&k<5;
+  const right=w-(screen?54:62),bottom=Math.min(boundBottom,state.mapBottom||h)-3;
+  const top=Math.max(3,v.cy-v.vh/2),left=boundLeft+4;
+  const offsets=[[0,0],[0,-1],[0,1],[-1,0],[1,0],[-1,-1],[1,-1],[-1,1],[1,1]];
+  function place(i){
+   const p=order[i],[x,y]=pos(p.at);
+   if(seen[p.id])return;
+   seen[p.id]=1;
+   if(x<boundLeft||x>right+24||y<top-24||y>bottom+8)return;
+   const past=i<current,chosen=i===focused,main=i===current||chosen,number=String(i+1);
+   const cl=past?'#718c99':arrived?green:guiding?(i===current?red:blue):i===0?green:i===last?red:blue;
+   const H=main?30:compact||past?22:26,W=Math.max(H,number.length*8+10);
+   const shift=marker&&main?40:Math.max(H+3,30);
+   for(const [dx,dy] of offsets){
+    const l=Math.round(Math.max(left,Math.min(right-W,x-W/2+dx*Math.max(shift,W+3))));
+    const t=Math.round(Math.max(top,Math.min(bottom-H,y-H/2+dy*shift)));
+    const rect=register(p,l,t,W,H,false,2,'tripSpot');
+    if(rect){
+     badges.push({rect,x,y,cx:l+W/2,cy:t+H/2,H,cl,number,main,past,chosen});
+     return
+    }
+    if(!main&&compact&&(past||badges.length>12))break
+   }
+  }
+  // Keep the current destination and end visible in crowded rows. Reserve
+  // numbers before adding any names, then let the regular map labels fit.
+  place(current);
+  if(focused>=0)place(focused);
+  if(current!==last)place(last);
+  for(let i=current+1;i<last;i++)place(i);
+  for(let i=current-1;i>=0;i--)place(i);
+  if(live)routeSteps(live);
+  for(const {x,y,cx,cy,H,cl} of badges){
+   if(Math.hypot(cx-x,cy-y)<=H/2)continue;
+   stroke([[x,y],[cx,cy]],4,white);stroke([[x,y],[cx,cy]],2,cl);mark(x,y,cl,3)
+  }
+  for(const {rect,cx,cy,H,cl,number,main,past,chosen} of badges){
+   const radius=(rect[2]-rect[0])/2;
+   let title='',labelX;
+   if(main||!past&&!compact){
+    title=(arrived&&!past?'到达 · ':'')+limited(short(rect[4]),screen?7:12);
+    size(12,700);
+    const extra=Math.ceil(c.measureText(title).width)+12;
+    for(const side of [1,-1]){
+     const l=side===1?rect[0]:rect[0]-extra,r=side===1?rect[2]+extra:rect[2];
+     if(l<left||r>right||!vacant(l,rect[1],r-l,H,3,rect)||crossesLine(side===1?rect[2]:l,rect[1],extra,H))continue;
+     rect[0]=l;rect[2]=r;labelX=(l+r)/2+side*radius;
+     break
+    }
+   }
+   const [l,t,r]=rect;
+   if(chosen)tile(l-2,t-2,r-l+4,H+4,H/2+2,gold,2.5);
+   tile(l,t,r-l,H,H/2,white,chosen?0:2.2);
+   tile(cx-radius+2,t+2,2*radius-4,H-4,H/2,cl);
+   size(H===22?11:main?15:13,800);text(number,cx,cy+.7,white);
+   if(labelX!==undefined){size(12,700);text(title,labelX,cy+.6,ink)}
+  }
+ }
+ const blocked=active&&['restricted','unroutable','outside'].includes(active.reason);
+ if(trip)drawTrip();
+ else if(pl&&!blocked)drawRoute(pl);
  if(!pl&&state.mode==='plan'&&state.to&&!state.loc?.arrival)pin(state.to,state.to.at,red,'终 · '+routeLabel(state.to),'to');
- if(state.loc?.arrival&&state.to)pin(state.to,state.to.at,green,'到达 · '+short(state.to),'to');
+ if(!trip&&state.loc?.arrival&&state.to)pin(state.to,state.to.at,green,'到达 · '+short(state.to),'to');
  if(!pl&&pick&&pick.k!=='hall'){
   if(pick.members){
    pick.members.forEach(function(it){var a=pos(it.p,1);disk(a[0],a[1],Math.max(2.7,k*.42),'rgba(255,128,0,.87)')})

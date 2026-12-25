@@ -1647,3 +1647,80 @@ test('真实控制器在步行中识别半圈掉头，转前航向不能压住�
     }
   }
 });
+
+test('心愿路线等待新起点时不显示缓存，迟到、弱定位和首笔飞点不能变成进场路线', async t => {
+  for (const userAgent of [iphone,android]) {
+    const p=phone(t,{userAgent});
+    const goal=map.index['贰A01'];
+    assert.ok(p.loc.begin());
+    p.fix(0);
+    p.loc.stop({quiet:true});
+    p.advance(1000);
+    assert.ok(p.loc.begin(null,{place:goal,preference:1}));
+    await flush();
+    const original=p.watches[0],live=p.watches[1];
+    p.resources(1);
+    const empty=()=>{
+      assert.equal(p.view.track.route,null);
+      assert.equal(p.view.track.p,null);
+      assert.equal(p.view.track.lastFix,null);
+      assert.equal(p.win.CPNavUI.marker({loc:p.view}),null);
+      assert.equal(p.writes.length,1);
+    };
+    empty();
+    original.success(p.position(0));
+    live.success(p.position(3,4,start+900));
+    empty();
+    p.fix(8,20);empty();
+    p.advance(300);
+    const [x,y]=goal.at;
+    const far=p.position(x,4,p.now(),y);far.coords.speed=0;
+    live.success(far);
+    empty();
+    assert.equal(p.view.signal,'weak');
+    p.advance(1000);p.fix(0);
+    const state=p.view.track;
+    assert.equal(p.view.signal,'normal');
+    assert.equal(state.route.from.k,'position');
+    assert.equal(state.route.to,goal);
+    assert.equal(state.route.preference,1);
+    assert.ok(Math.hypot(...state.route.from.at)<.01);
+    assert.ok(!state.near&&!state.arrived&&state.confirmStops);
+    assert.equal(p.writes.length,2);
+    p.loc.stop({forget:true});
+    p.resources(0);
+    live.success(p.position(80));assert.equal(p.view.track,null);
+    assert.equal(p.cache.size,0);
+  }
+});
+
+test('心愿首站与当前位置重合后可确认，未切换前反复更新也不自动结束', t=>{
+  const p=phone(t);
+  assert.ok(p.loc.begin(null,{place:map.hub,preference:0}));
+  p.fix(0);
+  assert.equal(p.view.track.near,true);
+  assert.ok(p.view.track.route.dist<.01);
+  p.advance(3000);p.fix(0);
+  assert.equal(p.view.track.arrived,false);
+  p.loc.replan(map.nav.route('hub','court3'));
+  assert.equal(p.view.track.confirmStops,true);
+  assert.equal(p.view.track.near,false);
+  assert.equal(p.view.track.route.to,map.index.court3);
+  assert.equal(p.watches.length,1);
+  p.loc.stop({forget:true});p.resources(0);
+});
+
+test('心愿导航挂起或重新请求时仍须核对首站新读数的采集时间', async t=>{
+  const p=phone(t);
+  assert.ok(p.loc.begin(null,{place:map.index.cos,preference:0}));
+  await flush();
+  const stale=p.watches[0];
+  p.hide(true);p.advance(13000);p.hide(false);
+  stale.success(p.position(5));p.fix(8,3,p.now()-2000);
+  assert.equal(p.view.track.p,null);
+  assert.equal(p.view.track.route,null);
+  p.advance(100);p.fix(10);
+  assert.equal(p.view.track.route.from.k,'position');
+  assert.ok(Math.abs(p.view.track.route.dist-233)<.1);
+  p.loc.stop({forget:true});p.resources(0);
+});

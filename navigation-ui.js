@@ -107,6 +107,7 @@
   }
   function marker(s) {
     const loc=s.loc,t=loc?.track;
+    if(s.trip && !loc?.guiding)return null;
     if(loc?.arrival)return null;
     if(loc?.on){
       if(!t?.p)return null;
@@ -161,5 +162,5 @@
     c.restore();
   }
 
-  W.CPNavUI={footer,update,readout,rangeText,directionLabel,draw,marker,systemButton,systemPicker,systemLabel};
+  W.CPNavUI={footer,update,readout,rangeText,directionLabel,draw,marker,systemButton,systemPicker,systemLabel,signalName};
 })(window);

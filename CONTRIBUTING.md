@@ -41,6 +41,7 @@ npm run test:position
 | --- | --- |
 | 手机布局与系统选择 / Mobile UI | `npm run test:mobile` · `npm run test:system` |
 | 路网与起点 / Routing | `npm run test:routes` · `npm run test:origin` |
+| 心愿路线 / Multi-stop routes | `npm run test:trips` |
 | 导航与方向 / Navigation | `npm run test:navigation` · `npm run test:heading` · `npm run test:arrow` |
 | 校准与行走 / Tracking | `npm run test:calibration` · `npm run test:turns` · `npm run test:walls` |
 | 离线与心愿 / Offline use and wish lists | `npm run test:offline-navigation` · `CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes` |
@@ -61,6 +62,7 @@ Browser tests use mobile viewports and synthetic inputs. [Field measurements](do
 | `drawing.js`、`cards.js`、`app.js` 与样式 | 手势、键盘、地图标注、地点及路线卡 |
 | `geo.js`、`direction.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
 | `store.js`、`wishes.js`、`server/` | 心愿单、文字码、本机记录和可选备份 |
+| `trip-planner.js`、`trip.js`、`trip.css` | 心愿地点排序、逐站导航和路线卡片 |
 | `tools/field/`、`tests/`、`deploy/` | 手机自测、自动回归和发布脚本 |
 
-构建产物为 `dist/index.html`、`dist/sw.js` 和 `dist/check/index.html`。核对[线上构建](docs/releases/v1.5.1.md)、[部署与回退手册](deploy/README.md)和[备份接口](server/README.md)。[HTTP 入口](http://111.229.150.20/cpmap/)支持手动规划，定位和离线重开请用 [HTTPS 地图](https://111.229.150.20/cpmap/)。
+构建产物为 `dist/index.html`、`dist/sw.js` 和 `dist/check/index.html`。核对[线上构建](docs/releases/v1.6.0.md)、[部署与回退手册](deploy/README.md)和[备份接口](server/README.md)。[HTTP 入口](http://111.229.150.20/cpmap/)支持手动规划，定位和离线重开请用 [HTTPS 地图](https://111.229.150.20/cpmap/)。

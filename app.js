@@ -124,6 +124,7 @@ function notify(msg,calibration=false){
 function onChange({data}){
  // Do not replace a form or overwrite uncommitted text when a sync finishes.
  if(!loaded||s.mode==='wishEdit'||s.mode==='search')return;
+ if(s.trip){if(data)trips.changed();return}
  if((s.mode==='home'&&s.tab==='save')||(data&&s.mode==='detail')||s.mode==='about')render(true);
 }
 const store=window.CPRecords.create(M,s,{notify,onChange});
@@ -134,6 +135,11 @@ const wishes=ui.createWishes(s,{notify,push,resetPage,render,back,overview,goTo,
 const locating=window.CPLocation.create(M,K,locationUpdate);
 const loc=s.loc=locating.view;
 const navUi=window.CPNavUI;
+const trips=ui.createTrip(s,{locating,notify,push,resetPage,render,back,overview,frameRoute,
+ showSpot(point){
+  stopTween();
+  setView(point.at[0],point.at[1],clamp(v.vw/30,5,18),0,true);
+ }});
 const north=window.CPGeo.bearing(0)*pi/180;
 let followed=false;
 const position=p=>p?.k==='position';
@@ -181,6 +187,13 @@ function locationControls(){
 function locationUpdate(change){
  if(!loaded)return;
  const t=loc.track;
+ if(s.trip){
+  if(change==='begin'||change==='stop'){
+   followed=false;s.sheetHeight=0;
+   $('toaster').hidden=true;
+  }
+  if(trips.update(change))return;
+ }
  // Revoking permission must also discard any plan computed from that fix.
  if((change==='stop'||(loc.guiding&&loc.denied))&&s.mode==='plan'&&(position(s.from)||position(s.to))){
   if(loc.guiding)locating.stop({quiet:true,forget:true});
@@ -208,7 +221,7 @@ function locationUpdate(change){
   followed=false;s.sheetHeight=0;
   $('toaster').hidden=true;
   if(loc.guiding)render();
- }else if(change==='route'&&loc.guiding)render(true);
+ }else if(change==='route'&&loc.guiding)render(!s.trip);
  if(change!=='heading'){
   locationControls();
   if(loc.guiding&&t){
@@ -243,12 +256,14 @@ function upgradeRoute(){
  window.location.assign(u.href);
 }
 function startGuidance(){
+ if(s.trip){trips.start();return}
  if(!loc.canGuide||s.mode!=='plan'||!s.route)return;
  if(loc.upgrade){upgradeRoute();return}
  s.systemOpen=false;
  locating.begin(s.route);
 }
 function restorePlanLink(){
+ if(trips.restoreLink())return;
  if(!loc.secure||!location.hash.startsWith('#walk='))return;
  try{
   const [a,b,p,mode]=location.hash.slice(6).split('&').map(decodeURIComponent);
@@ -266,6 +281,7 @@ function changeSystem(id){
  if(!locating.selectSystem(id))return;
  s.systemOpen=!loc.mobile;
  const stopped=guiding&&!loc.guiding;
+ if(stopped&&s.trip){trips.preview('已停止导航，保留心愿路线。');return}
  if(stopped){followed=false;s.sheetHeight=0}
  render(s.mode==='about');
  if(stopped){frameRoute(false);notify('已停止导航，保留步行路线。')}
@@ -273,6 +289,7 @@ function changeSystem(id){
  else if(s.mode==='plan'&&!loc.guiding&&s.route)frameRoute(false);
 }
 function adjustRoute(){
+ if(s.trip){trips.refresh();return}
  // Preference toggles during a pending lookup must not restart permissions.
  if(!s.from){render(true);return}
  if(!loc.guiding){plan();return}
@@ -388,6 +405,8 @@ function layout(){
  panel.className='card '+shape+(s.fold?' folded':'')+(s.mode==='plan'?' planning':'')+(s.mode==='wishEdit'?' editing':'');
  panel.classList.toggle('bottomSheet',m);
  panel.classList.toggle('navigating',loc.guiding);
+ panel.classList.toggle('tripCard',!!s.trip);
+ panel.classList.toggle('tripSelecting',s.trip?.mode==='choose');
  panel.classList.toggle('freeSheet',custom);
  panel.classList.toggle('gripOnly',custom&&height<=bounds.bottom+28);
  panel.style.height=custom?height+'px':'';
@@ -491,6 +510,17 @@ function focus(p,anim){
 function frameRoute(anim){
  const route=activeRoute();
  if(!route)return;
+ if(s.trip?.plan){
+  const {plan,index}=s.trip;
+  let points=plan.points;
+  if(loc.guiding && loc.track?.route){
+   points=route.points.slice();
+   for(const leg of plan.legs.slice(index))for(const p of leg.points)points.push(p);
+  }
+  if(points.length===1){wantFit=false;setView(...points[0].slice(0,2),9,0,anim);return}
+  fitPoints(points,0,s.mobile?102:178,14,anim,s.mobile?18:0);
+  return;
+ }
  // A portrait route needs room for the pin radius beyond the zoom rail.
  // Leave vertical scale and the original left margin unchanged.
  fitPoints(route.points,0,s.mobile?100:178,14,anim,s.mobile?18:0)
@@ -583,6 +613,7 @@ function push(){
 }
 function resetPage(mode){
  locating.cancelOrigin();
+ if(s.trip)trips.dispose();
  s.originStatus='';
  if(mode!=='plan'&&mode!=='search'){
   if(position(s.from))s.from=null;
@@ -600,6 +631,7 @@ function home(animate){
  render();overview(animate)
 }
 function back(){
+ if(s.trip&&trips.goBack())return;
  if(!history.length){home(true);return}
  var p=history.pop();
  // Retain a live endpoint only within the current route editor. A history
@@ -843,6 +875,7 @@ window.addEventListener('keydown',function(e){
 
 
 function onClick(act,id){
+ if(act.startsWith('trip')){trips.action(act,id);return}
  if(act.startsWith('wish')){wishes.action(act,id);return}
  if(act.startsWith('access')){accessAction(act,id);return}
  const p=M.index[id];
@@ -885,7 +918,7 @@ function onClick(act,id){
    notify(ok?'校准成功':'校准失败',true);
   });
   break;
- case 'navArrive':locating.arrive();break;
+ case 'navArrive':if(s.trip)trips.reached();else locating.arrive();break;
  case 'prefer':
   if(s.mode==='plan'){s.preference^=Number(id);adjustRoute()}break;
  case 'fit':stopFollowing();if(s.mode==='detail')home(true);else overview(true);break;
@@ -936,7 +969,7 @@ function hit(x,y){
  for(var i=0;i<labels.length;i++){
   var a=labels[i],pad=s.mobile?4:2;
   if(x<a[0]-pad||x>a[2]+pad||y<a[1]-pad||y>a[3]+pad||!a[4]||!a[4].id)continue;
-  return {act:'choose',id:a[4].id}
+  return {act:a[5]==='tripSpot'?'tripSpot':'choose',id:a[4].id}
  }
  var p=v.ground(x,y),h=M.hallAt(p[0],p[1]);
  if(h){
@@ -976,6 +1009,10 @@ function clickMap(x,y){
  }
  if(s.mode==='wishEdit'){if(document.activeElement)document.activeElement.blur();return}
  var m=hit(x,y);
+ if(s.trip){
+  if(m?.act==='tripSpot')trips.action(m.act,m.id);
+  return;
+ }
  if(m){onClick(m.act,m.id);return}
  if(s.mode==='search'||s.mode==='about'){back();return}
  if(s.mode==='home'&&s.open&&s.mobile){s.sheetHeight=0;s.open=false;refreshSheet()}

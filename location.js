@@ -67,6 +67,9 @@
     // A later conflicting report invalidates reuse as a current origin,
     // while navigation may still display the previous fix as "last".
     let pageFix,reusable=false,originRequest=null;
+    // A wish-list walk starts with a destination only. Build the approach
+    // from a fresh observation, never from the route preview or session.
+    let pendingDestination=null;
     let tracker,detector,direction,watch=null,loop=null,session=0,watchEpoch=0;
     let replyAt=0,signalAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
     let lastDraw=0,headingAt=0,displayed=null,screenAngle=null;
@@ -130,6 +133,13 @@
       return {k:'position',name:'当前位置 · '+M.nav.location(...p),p,at:p,
         h:zone>0&&zone<9?zone:0,measuredAt:fix.at,accuracy:fix.accuracy};
     }
+    // This independent tracker may reject an impossible first jump. Its
+    // old position is never rendered, used as a route origin or persisted.
+    function continuityCheck(now){
+      if(!pageFix || now-pageFix.at>45000)return null;
+      const probe=W.CPTracker.create(M,K,geo);
+      return probe.restore(pageFix,now)?probe:null;
+    }
     function cancelOrigin(){
       const request=originRequest;
       if(!request)return;
@@ -151,10 +161,7 @@
       if(!refresh&&reusable&&pageFix.at<=started&&started-pageFix.at<=freshFor){
         return callback(originPoint(pageFix),'');
       }
-      const probe=W.CPTracker.create(M,K,geo);
-      // Use a recent observation from this page only to check continuity.
-      // A refresh must still obtain and accept an independent current fix.
-      if(pageFix && started-pageFix.at<=45000)probe.restore(pageFix,started);
+      const probe=continuityCheck(started)||W.CPTracker.create(M,K,geo);
       const request=originRequest={finish};
       let watching=false,reason='timeout';
       function finish(error,fix){
@@ -238,6 +245,7 @@
     }
     function stop({arrived=false,quiet=false,forget=false}={}){
       cancelOrigin();
+      pendingDestination=null;
       session++;release();suspended=false;
       view.on=view.guiding=view.follow=view.waiting=false;
       view.compass='off';view.orientation=false;
@@ -277,6 +285,18 @@
       const now=Date.now(),t=view.track,old=t.lastFix,route=t.route;
       result=reading(result,now);
       const request=calibration;
+      const still=view.guiding&&detector.still(now);
+      if(pendingDestination && (!(result?.timestamp>=requestedAt) || !(result?.coords?.accuracy<=15) ||
+         (pendingDestination.check && !pendingDestination.check.fix(result,now,still)))){
+        if(request && forced)return request.fail();
+        if(!request){
+          const outside=pendingDestination.check?.state.reason==='outside';
+          tracker.lose(outside?'outside':'weak');
+          view.hasSignal=view.waiting=reusable=false;
+          signalAt=now;level=outside?'none':'weak';refresh('quality');
+        }
+        return;
+      }
       if(request){
         if(now-request.started>=calibrationTimeout)return request.fail();
         if(!Number.isFinite(result?.timestamp)||result.timestamp<request.started){
@@ -290,8 +310,23 @@
         const accepted=probe.fix(result,now);
         if(probe.state.paused||(!accepted&&probe.state.reason!=='weak'))return request.fail();
       }
-      const still=view.guiding&&detector.still(now);
       if(tracker.fix(result,now,still)){
+        if(pendingDestination){
+          const {place,preference}=pendingDestination;
+          const origin=originPoint(t.lastFix);
+          const approach=M.nav.route(origin,place,preference);
+          if(!approach){
+            tracker.pause(M.nav.restricted(origin,place)?'restricted':'unroutable');
+            view.hasSignal=view.waiting=reusable=false;
+            if(request)request.fail();
+            refresh('route');return;
+          }
+          pendingDestination=null;
+          tracker.useRoute(approach,now);
+          // Allow confirmation even if the first stop is already here.
+          t.near=!t.paused && approach.dist<=6 && M.nav.validLeg(origin.at,place.at) &&
+            M.nav.straight(origin.at,place.at,.18);
+        }
         failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
         liveFix=view.guiding?result:null;
         level=t.paused?'none':result.coords.accuracy<=15?'normal':'weak';
@@ -573,20 +608,25 @@
       if(!view.guiding&&stale){stop();return}
       if(previous!==status())refresh('quality');
     }
-    function begin(route){
+    function begin(route,destination=null){
       cancelOrigin();
-      if(!view.mobile||!secure||doc.hidden||(route?!view.canGuide:view.geoMissing))return false;
+      const guiding=!!(route||destination);
+      if(!view.mobile||!secure||doc.hidden||(guiding?!view.canGuide:view.geoMissing))return false;
       stop({quiet:true});
       geoDenied=false;failedAt=signalAt=0;level='none';
       requestedAt=Date.now();
       detector=W.CPMotion.create();
       direction=W.CPDirection.create(geo,M.nav);
       tracker=W.CPTracker.create(M,K,geo);
-      if(!view.geoMissing)remembered();
+      if(destination){
+        pendingDestination={...destination,check:continuityCheck(requestedAt)};
+        tracker.state.confirmStops=true;
+        reusable=false;
+      }else if(!view.geoMissing)remembered();
       tracker.useRoute(route,requestedAt);
-      Object.assign(view,{on:true,guiding:!!route,follow:true,denied:false,waiting:true,
+      Object.assign(view,{on:true,guiding,follow:true,denied:false,waiting:true,
         motion:'off',orientation:false,hasSignal:false,noMotionData:false,arrival:false,track:tracker.state});
-      if(route)askMotion();
+      if(guiding)askMotion();
       loop=setInterval(heartbeat,1500);
       update('begin');
       subscribe();
@@ -689,7 +729,14 @@
     }
     function replan(route){
       if(view.guiding && route){
-        tracker.useRoute(route,Date.now());refresh('route');
+        const t=view.track;
+        pendingDestination=null;
+        cancelCalibration();
+        tracker.useRoute(route,Date.now());
+        if(t.confirmStops && t.p && !t.paused && !t.lost && t.route && t.route.dist-t.progress<=6 &&
+          M.distance(t.p,t.route.to.at)<=6 && M.nav.validLeg(t.p,t.route.to.at) &&
+          M.nav.straight(t.p,t.route.to.at,.18))t.near=true;
+        refresh('route');
       }
     }
     function arrive(){
