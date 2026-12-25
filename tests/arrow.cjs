@@ -156,7 +156,8 @@ async function exercise(engine,url){
       assert(f.front>=10&&f.front>f.back+2,'arrow tip on wrong side '+info);
     }
     assert.equal(f.center>3,kind!=='route','wrong arrow fill '+info);
-    const label=await p.locator('.navConsent:visible,#navQuality:visible,#locateReadout:visible').innerText();
+    const caption=p.locator('.navConsent:visible,#navRange:visible,#locateReadout:visible');
+    const label=await caption.getAttribute('aria-label')||await caption.innerText();
     if(kind==='fixed')assert.doesNotMatch(label,/行进方向|手机朝向|空心箭头/);
     else assert.match(label,{route:/空心箭头/,course:/行进方向/,compass:/手机朝向/}[kind]);
     await shot(name);
@@ -183,7 +184,7 @@ async function exercise(engine,url){
     await tap('navStart');
     await p.waitForFunction(()=>inputs.counts().orientation>0&&inputs.counts().motion===1);
     await fix();
-    await p.locator('#navState',{hasText:'系统定位'}).waitFor();
+    await p.locator('#navState',{hasText:'信号正常'}).waitFor();
     await check('start','route',90,0);
   }
   async function stop(action){
@@ -240,7 +241,7 @@ async function exercise(engine,url){
     await p.evaluate(()=>inputs.face(90));
     await fix({x:60,accuracy:150});
     await p.evaluate(()=>inputs.walk(6,90));
-    await p.locator('#navState',{hasText:'步行估算'}).waitFor();
+    await p.locator('#navRange',{hasText:'步行估算'}).waitFor();
     const estimate=await check('steps','compass',90,null,true);
     assert(estimate.marker.point[0]>8&&estimate.marker.point[0]<14,'unreliable fix displaced the estimate');
     await fix({x:16,angle:90,speed:1.4});
@@ -250,7 +251,7 @@ async function exercise(engine,url){
     await start();
     await fix({accuracy:200});
     await p.evaluate(()=>inputs.walk(6));
-    await p.locator('#navHint',{hasText:'按步数沿蓝线'}).waitFor();
+    await p.locator('#navRange',{hasText:'步行估算'}).waitFor();
     const steps=await check('steps-no-compass','route',90,null,true);
     assert(steps.marker.point[0]>4,'steps without compass did not advance');
     // No system heading or compass. A short pair of fixes is insufficient

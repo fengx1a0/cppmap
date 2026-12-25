@@ -19,6 +19,9 @@
   const systemKey='cpmap.nav.system.v1';
   const refreshEvery=3000;
   const originTimeout=8000;
+  const calibrationTimeout=5000;
+  const watchGrace=240;
+  const freshFor=8500;
   const known=id=>id==='ios'||id==='android';
   const refused=e=>e?.code===1||e?.name==='NotAllowedError'||e?.name==='SecurityError';
   // Some WebKit providers supply epoch microseconds. Convert only values
@@ -50,6 +53,14 @@
       get mobile(){return !!this.system},
       get accelerometer(){return this.android&&typeof read(W,'Accelerometer')==='function'},
       get canGuide(){return this.mobile&&(upgrade||secure&&(!this.geoMissing||motionEvents||this.accelerometer))},
+      get calibrating(){return !!calibration},
+      get signal(){
+        if(!this.on||suspended||this.denied||this.geoMissing)return 'none';
+        if(this.waiting)return 'finding';
+        if(Date.now()-signalAt>freshFor)return 'none';
+        if(level==='normal'&&(this.track.paused||this.track.lost))return 'none';
+        return level;
+      },
       on:false,guiding:false,follow:false,motion:'off',compass:'off',canOrient:orientationEvents,
       track:null,denied:false,waiting:false,hasSignal:false,arrival:false};
     const key='cpmap.cp33.lastfix.1';
@@ -59,7 +70,8 @@
     let tracker,detector,direction,watch=null,loop=null,session=0,watchEpoch=0;
     let replyAt=0,signalAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
     let lastDraw=0,headingAt=0,displayed=null,screenAngle=null;
-    let suspended=false,geoDenied=false,motionAt=0,choosing=false;
+    let suspended=false,geoDenied=false,motionAt=0;
+    let calibration=null,level='none',liveFix=null;
     let sampleReady=false,singleOnly=false,pendingSample=null,nextFixAt=0;
     let motionEpoch=0,sensor=null,useSensor=false;
     function selectSystem(id,{temporary=false}={}){
@@ -136,7 +148,7 @@
       if(!secure)return callback(null,upgrade?'upgrade':'unavailable');
       if(!refresh&&geoDenied)return callback(null,'denied');
       const started=Date.now();
-      if(!refresh&&reusable&&pageFix.at<=started&&started-pageFix.at<=8500){
+      if(!refresh&&reusable&&pageFix.at<=started&&started-pageFix.at<=freshFor){
         return callback(originPoint(pageFix),'');
       }
       const probe=W.CPTracker.create(M,K,geo);
@@ -190,6 +202,7 @@
     }
     function clearWatch(){
       watchEpoch++;
+      liveFix=null;
       sampleReady=singleOnly=false;pendingSample=null;
       W.removeEventListener('online',online);
       if(watch!=null){
@@ -215,12 +228,13 @@
       resetDirection();
     }
     function release(){
+      cancelCalibration();
       clearWatch();clearInterval(loop);loop=null;
       stopSensors();
     }
     function stop({arrived=false,quiet=false,forget=false}={}){
       cancelOrigin();
-      session++;release();suspended=choosing=false;
+      session++;release();suspended=false;
       view.on=view.guiding=view.follow=view.waiting=false;
       view.compass='off';view.orientation=false;
       view.arrival=arrived;
@@ -255,12 +269,28 @@
       t.headingSource=displayed?.kind??null;
       if(notify&&(changed||move))refresh(changed?'quality':'heading');
     }
-    function signal(result){
+    function signal(result,forced=false){
       const now=Date.now(),t=view.track,old=t.lastFix,route=t.route;
       result=reading(result,now);
+      const request=calibration;
+      if(request){
+        if(now-request.started>=calibrationTimeout)return request.fail();
+        if(!Number.isFinite(result?.timestamp)||result.timestamp<request.started){
+          if(forced)request.fail();
+          return;
+        }
+        // A position outside the walkable area would pause the live tracker
+        // or replace the last fix before discovering an unreachable route.
+        const probe=W.CPTracker.create(M,K,geo);
+        probe.useRoute(route,now);
+        const accepted=probe.fix(result,now);
+        if(probe.state.paused||(!accepted&&probe.state.reason!=='weak'))return request.fail();
+      }
       const still=view.guiding&&detector.still(now);
       if(tracker.fix(result,now,still)){
         failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
+        liveFix=view.guiding?result:null;
+        level=t.paused?'none':result.coords.accuracy<=15?'normal':'weak';
         nextFixAt=Math.max(nextFixAt,signalAt+refreshEvery);
         if(pendingSample)pendingSample.superseded=true;
         if(t.lastFix && t.lastFix!==old)keep(t.lastFix);
@@ -269,24 +299,34 @@
         if(stride)detector.calibrate(stride);
         direction.fix(result,now,detector.heading(now),still);
         resolveDirection(now);
-        refresh(route!==t.route?'route':'fix');
+        const change=route!==t.route?'route':'fix';
+        if(request)return request.finish(!t.paused,change);
+        refresh(change);
       }else if(t.reason){
         direction.reset();resolveDirection(now);
-        reusable=false;view.hasSignal=false;view.waiting=false;refresh('quality');
-      }
+        reusable=false;view.hasSignal=false;view.waiting=false;
+        level=t.reason==='weak'||t.reason==='jump'?'weak':'none';
+        if(level==='weak'&&Number.isFinite(result?.timestamp))signalAt=Math.min(result.timestamp,now);
+        if(forced)return request.finish(false);
+        refresh('quality');
+      }else if(forced)request.fail();
     }
     function denied(){
+      const request=calibration;
+      cancelCalibration();
       geoDenied=view.denied=true;view.waiting=view.hasSignal=false;
+      level='none';
       clearWatch();keep(null);
       tracker.revoke();resetDirection();
       if(!view.guiding){stop({quiet:true});update('denied');return}
       refresh('route');
+      request?.callback(false);
     }
     // A watch may stay silent on a stationary phone. One uncached request
     // also serves as the independent second reading needed near the goal.
     // getCurrentPosition cannot be cancelled, so release invalidates its token.
     function sample(force=false){
-      if(!view.on||(!view.guiding&&!singleOnly)||suspended||doc.hidden||!sampleReady||geoDenied||pendingSample)return;
+      if(!view.on||(!view.guiding&&!singleOnly)||suspended||doc.hidden||!sampleReady||geoDenied||pendingSample||calibration)return;
       const now=Date.now();
       if(now<nextFixAt&&(!force||view.hasSignal))return;
       nextFixAt=now+(view.guiding?refreshEvery:12000);
@@ -299,6 +339,7 @@
         // An older timeout must not undo a fix delivered by the watch.
         if(token.superseded||(!view.hasSignal&&!view.waiting))return;
         reusable=view.waiting=view.hasSignal=false;
+        level='none';
         tracker.lose(e?.code===3?'timeout':'unavailable');
         direction.reset();resolveDirection(Date.now());
         refresh('quality');
@@ -311,7 +352,7 @@
       }catch(err){failed(err)}
     }
     function online(){sample(true)}
-    function subscribe(){
+    function subscribe(immediate=true){
       if(!view.on||geoDenied||suspended)return;
       clearWatch();replyAt=failedAt=0;
       nextFixAt=Date.now()+refreshEvery;
@@ -322,6 +363,7 @@
         if(refused(e))return denied();
         sampleReady=canSample;
         reusable=view.waiting=view.hasSignal=false;
+        level='none';
         failedAt=Date.now();
         tracker.lose(e&&e.code===3?'timeout':'unavailable');
         direction.reset();resolveDirection(Date.now());
@@ -341,8 +383,7 @@
           // request remains tied to the user's start gesture.
           singleOnly=sampleReady=true;
           if(view.guiding)W.addEventListener('online',online);
-          nextFixAt=0;
-          sample();
+          if(immediate){nextFixAt=0;sample()}
           return;
         }
         canSample=view.guiding&&single;
@@ -506,27 +547,27 @@
     function heartbeat(){
       if(!view.on||suspended)return;
       const now=Date.now(),t=view.track;
-      const previous=[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData].join();
+      const previous=[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData,level].join();
       view.noMotionData=view.guiding&&view.motion==='on'&&now-motionAt>7500;
       if(t.lastFix && now-t.lastFix.at>900000){keep(null);t.lastFix=null}
       tracker.tick(now);
       if(view.waiting&&now-requestedAt>11000){view.waiting=false;tracker.lose('timeout')}
-      if(view.hasSignal&&now-signalAt>8500)view.hasSignal=false;
+      if(now-signalAt>freshFor){view.hasSignal=false;level='none'}
       if(t.heading!=null&&!t.paused)resolveDirection(now,true);
       if(sampleReady)sample();
       // Plain location mode and watch-only providers retain the slower
       // single-watch recovery path. Never interrupt an unanswered prompt.
-      else if(!geoDenied&&!view.geoMissing&&(failedAt?now-failedAt>5500:replyAt&&now-replyAt>25000))subscribe();
+      else if(!calibration&&!geoDenied&&!view.geoMissing&&(failedAt?now-failedAt>5500:replyAt&&now-replyAt>25000))subscribe();
       if(!view.on)return;
       const stale=now-Math.max(t.measuredAt,requestedAt)>180000;
       if(!view.guiding&&stale){stop();return}
-      if(previous!==[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData].join())refresh('quality');
+      if(previous!==[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData,level].join())refresh('quality');
     }
     function begin(route){
       cancelOrigin();
       if(!view.mobile||!secure||doc.hidden||(route?!view.canGuide:view.geoMissing))return false;
       stop({quiet:true});
-      geoDenied=false;failedAt=signalAt=0;
+      geoDenied=false;failedAt=signalAt=0;level='none';
       requestedAt=Date.now();
       detector=W.CPMotion.create();
       direction=W.CPDirection.create(geo,M.nav);
@@ -543,22 +584,98 @@
     }
     function retry(){
       if(!view.on||suspended||doc.hidden)return;
+      cancelCalibration();
       if(view.guiding&&(view.motion==='denied'||view.motion==='unavailable'||view.noMotionData))askMotion();
       requestedAt=Date.now();
       geoDenied=view.denied=false;view.waiting=true;
       subscribe();refresh('quality');
     }
-    function confirmOrigin(origin){
-      if(!view.guiding||origin?.k==='position'||!tracker.manual(origin,Date.now()))return false;
-      reusable=false;
-      view.follow=true;view.waiting=false;view.hasSignal=false;
-      resetDirection();refresh('route');return true;
+    function cancelCalibration(){
+      const request=calibration;
+      if(!request)return;
+      calibration=null;
+      clearTimeout(request.timer);
+      clearTimeout(request.confirm);
+      if(request.watch!=null){
+        try{request.api.clearWatch(request.watch)}catch(_){}
+      }
     }
-    function confirmDoor(index){
-      if(!view.guiding||!tracker.atDoor(index,Date.now()))return false;
-      reusable=false;
-      view.follow=true;view.waiting=false;view.hasSignal=false;
-      resetDirection();refresh('route');return true;
+    // A stationary provider may return the same fix to every caller. Only a
+    // measurement from this active walk can be reconfirmed, never a session
+    // restore or a position that has since advanced by steps.
+    function currentReading(now){
+      const t=view.track,c=liveFix?.coords;
+      return c&&view.hasSignal&&!view.waiting&&!t.paused&&!t.lost&&t.source==='gps'&&
+        t.measuredAt===liveFix.timestamp&&now>=t.measuredAt&&now-t.measuredAt<refreshEvery&&
+        (!Number.isFinite(c.speed)||c.speed<.35)?liveFix:null;
+    }
+    // Request just location. The live watch, sensor listeners, route and
+    // measured steps continue while this independent reading is pending.
+    function forceCalibrate(callback){
+      if(!view.guiding||suspended||doc.hidden||calibration)return;
+      const request=calibration={started:Date.now(),callback,finish,fail};
+      const reference=currentReading(request.started);
+      pendingSample=null; // Ignore any earlier, uncancellable automatic poll.
+      function finish(ok,change='quality'){
+        if(calibration!==request)return;
+        cancelCalibration();
+        view.waiting=false;
+        if(ok){
+          view.follow=true;
+          const restart=geoDenied||view.geoMissing;
+          geoDenied=view.denied=view.geoMissing=false;
+          if(restart)subscribe(false);
+        }
+        refresh(change);
+        callback(ok);
+      }
+      function fail(error){
+        if(calibration!==request)return;
+        if(refused(error))return denied();
+        level='none';reusable=view.hasSignal=false;
+        finish(false);
+      }
+      // Some providers send POSITION_UNAVAILABLE just before their watch
+      // supplies a fresh fix. Give those two callbacks a single short window.
+      function unavailable(error){
+        if(calibration!==request)return;
+        if(watch==null||error?.code!==2||refused(error))return fail(error);
+        if(request.confirm==null)request.confirm=setTimeout(()=>fail(error),watchGrace);
+      }
+      function receive(result){
+        if(calibration!==request||doc.hidden)return;
+        const time=Date.now(),fix=reading(result,time);
+        if(reference&&fix?.timestamp===reference.timestamp&&currentReading(time)===reference&&
+            ['latitude','longitude','accuracy'].every(k=>fix.coords?.[k]===reference.coords[k])){
+          // A newer watch fix wins. Reconfirming an identical stationary
+          // reading only realigns the map, never renews its age or counts
+          // as a second observation for arrival, direction or stride.
+          if(request.confirm==null)request.confirm=setTimeout(()=>{
+            if(calibration!==request||doc.hidden)return;
+            if(currentReading(Date.now())===reference)finish(true,'fix');
+            else fail();
+          },watchGrace);
+          return;
+        }
+        if(fix&&fix.timestamp<request.started&&fix.timestamp===liveFix?.timestamp&&watch!=null){
+          unavailable({code:2});
+          return;
+        }
+        signal(fix,true);
+      }
+      request.timer=setTimeout(fail,calibrationTimeout);
+      refresh('quality');
+      try{
+        const api=request.api=nav.geolocation;
+        const options={enableHighAccuracy:true,maximumAge:reference?refreshEvery:0,timeout:calibrationTimeout};
+        if(typeof api?.getCurrentPosition==='function'){
+          api.getCurrentPosition(receive,unavailable,options);
+        }else if(typeof api?.watchPosition==='function'&&typeof api.clearWatch==='function'){
+          const id=api.watchPosition(receive,unavailable,options);
+          if(calibration===request)request.watch=id;
+          else api.clearWatch(id);
+        }else fail();
+      }catch(error){fail(error)}
     }
     function replan(route){
       if(view.guiding && route){
@@ -575,39 +692,16 @@
       view.hasSignal=false;
     }
     function show(){
-      if(!view.on||!suspended||doc.hidden||choosing)return;
+      if(!view.on||!suspended||doc.hidden)return;
       suspended=false;
       if(Date.now()-hiddenAt>10000)tracker.pause('stale');
       if(!geoDenied){view.waiting=true;requestedAt=Date.now()}
       listenMotion();listenOrientation();loop=setInterval(heartbeat,1500);subscribe();refresh('resume');
     }
-    // Reuse the existing point picker. Suspend sensors and retain permissions,
-    // including denials. A new landmark never changes future GPS coordinates.
-    function chooseLandmark(){
-      if(!view.guiding||suspended)return false;
-      choosing=true;hide();return true;
-    }
-    function resumeAt(route,origin){
-      if(!choosing)return false;
-      if(origin?.k==='position')origin=null;
-      choosing=false;
-      let marked=false;
-      if(route){
-        const now=Date.now();
-        if(origin)tracker.pause('stale');
-        tracker.useRoute(route,now);
-        if(origin){
-          marked=tracker.manual(origin,now);
-          if(marked)reusable=false;
-          hiddenAt=now;view.follow=true;
-        }
-      }
-      show();refresh('route');return marked;
-    }
     doc.addEventListener('visibilitychange',()=>doc.hidden?hide():show());
     W.addEventListener('pagehide',hide);
     W.addEventListener('pageshow',show);
-    return {view,selectSystem,findOrigin,cancelOrigin,begin,stop,toggleCompass,screenChanged,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
+    return {view,selectSystem,findOrigin,cancelOrigin,begin,stop,toggleCompass,screenChanged,retry,forceCalibrate,replan,arrive};
   }
   W.CPLocation={create};
 })(window);

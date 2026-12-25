@@ -116,7 +116,8 @@ let loaded=false,frame=0,tween=null,labels=[],history=[],wantFit=true,dragging=f
 let markerFrame=false,patch=null;
 let bounds={top:0,bottom:0,left:0,right:0};
 const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:null,to:null,route:null,originStatus:'',preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null)};
-function notify(msg){
+function notify(msg,calibration=false){
+ $('toaster').classList.toggle('calibration',calibration===true);
  clearTimeout(tt);$('toaster').textContent=msg;$('toaster').hidden=false;
  tt=setTimeout(()=>{$('toaster').hidden=true},2800);
 }
@@ -154,7 +155,18 @@ function locationControls(){
  key.setAttribute('aria-pressed',String(active));
  key.setAttribute('aria-label',active?'停止定位':'定位到我的位置');
  body.classList.toggle('locating',active);
+ const range=$('navRange');
+ const caption=loc.guiding&&!folded?navUi.rangeText(loc):'';
+ range.hidden=!caption;
+ if(range.textContent!==caption)range.textContent=caption;
+ if(caption){
+  const t=loc.track,heading=navUi.directionLabel(loc);
+  range.classList.toggle('estimated',!loc.hasSignal||t.lost);
+  range.setAttribute('aria-label',caption+(heading?' · '+heading:''));
+ }
  out.hidden=!active&&!(loc.guiding&&folded);
+ if(loc.guiding&&folded)out.dataset.signal=loc.signal;
+ else delete out.dataset.signal;
  direction.hidden=!active||!loc.canOrient||!loc.track?.p||loc.track.paused;
  if(!out.hidden){
   if(!direction.hidden){
@@ -200,14 +212,14 @@ function locationUpdate(change){
  if(change!=='heading'){
   locationControls();
   if(loc.guiding&&t){
-   const box=$('navBox'),before=box?.offsetHeight;
+   const before=panel.offsetHeight;
    navUi.update(s);
    const origin=page.querySelector('[data-act="from"] b');
    if(origin&&t.p&&!t.paused){
     const text='当前位置 · '+M.nav.location(...t.p);
     if(origin.textContent!==text)origin.textContent=text;
    }
-   if(before!==box?.offsetHeight)layout();
+   if(before!==panel.offsetHeight)layout();
   }
   if(t?.p&&loc.follow&&(!t.paused||!followed)){
    if(change==='fix'||change==='step'||change==='route'||change==='begin'||change==='resume')
@@ -547,7 +559,7 @@ function render(keep){
  if(s.mode!=='search')search.blur();
  if(search.value!==s.query)search.value=s.query;
  $('clear').hidden=!s.query;
- search.placeholder=s.calibrating?'搜索身边的摊号或地标':s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':'搜索摊号、街道、展商';
+ search.placeholder=s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':'搜索摊号、街道、展商';
  search.setAttribute('aria-label',s.choosing?search.placeholder:search.placeholder+'或服务');
  layout();
  if(s.mode==='wishEdit'&&wantFit&&!M.screen.editing())overview(false);
@@ -577,7 +589,6 @@ function resetPage(mode){
   if(position(s.to))s.to=null;
  }
  if(loc.on||loc.arrival)locating.stop({quiet:true});
- s.calibrating=false;
  s.systemOpen=null;
  if(mode!==s.mode&&s.mode!=='wishEdit')$('toaster').hidden=true;
  if(mode!=='wishEdit')s.editWish=null;
@@ -589,7 +600,6 @@ function home(animate){
  render();overview(animate)
 }
 function back(){
- if(s.calibrating){completeLandmark(null);return}
  if(!history.length){home(true);return}
  var p=history.pop();
  // Retain a live endpoint only within the current route editor. A history
@@ -614,28 +624,8 @@ function query(where,txt,focusInput){
  s.fold=false;s.query=txt||'';s.page=1;render();
  if(focusInput&&document.activeElement!==search)search.focus({preventScroll:true})
 }
-function chooseLandmark(){
- if(!locating.chooseLandmark())return;
- s.calibrating=true;s.mode='search';s.choosing='from';s.sheetHeight=0;
- query('from','',true);
-}
-function completeLandmark(p){
- const changed=s.route?.closed!==K.westFlow.closed();
- const r=(p||changed)?M.nav.route(p||s.from,s.to,s.preference):s.route;
- if(!r&&p){
-  notify(M.nav.restricted(p,s.to)?'7.1 馆不能逆行进入，请确认实际所在位置。':'此处无法接入路线，请换一个附近地点。');
-  return;
- }
- s.calibrating=false;s.mode='plan';s.choosing='';s.query='';s.searchHall=0;s.searchKind='';s.page=1;
- if(!r){locating.stop({quiet:true});plan();return}
- if(p)s.from=p;
- s.route=r;followed=false;
- const ok=locating.resumeAt(p||changed?r:null,p);
- if(p)notify(ok?'已按 '+M.nav.title(p)+' 校准。':'请改用附近的馆门校准。');
-}
 function pick(p){
  if(!p)return;
- if(s.calibrating){completeLandmark(p);return}
  if(s.mode==='search'&&s.choosing){
   var side=s.choosing;
   if(history.length&&history[history.length-1].mode==='plan')history.pop();
@@ -657,7 +647,6 @@ function goTo(target){
  plan({locate:!!target});
 }
 function useCurrent(){
- if(s.calibrating)return;
  if(s.mode==='search'&&s.choosing==='from'){
   if(history[history.length-1]?.mode==='plan')history.pop();
  }else if(s.mode!=='plan')return;
@@ -838,7 +827,6 @@ function accessAction(act,id){
  if(act==='accessPlan'){
   var entry=M.index[accessId],to=s.mode==='plan'?s.to:null;
   accessDismiss(false);
-  if(s.calibrating){completeLandmark(entry);return}
   push();s.from=entry;s.to=to;plan();return
  }
  accessDraw()
@@ -887,16 +875,15 @@ function onClick(act,id){
  case 'navCenter':
   loc.follow=true;
   if(loc.track?.p)centerMarker(true,true);
-  else notify('正在等待可靠位置，可确认实际所在的起点或馆门。');
+  else notify('暂无位置');
   break;
- case 'navRetry':locating.retry();break;
- case 'navPick':chooseLandmark();break;
- case 'navAnchor':
-  if(!locating.confirmOrigin(s.from))notify('未能校准，请重新选起点。');
-  break;
- case 'navDoor':
-  if(locating.confirmDoor(+id))notify('已按所选馆门校准位置');
-  else notify('请换一个馆门校准。');
+ case 'navForce':
+  if(!loc.guiding||loc.calibrating)break;
+  $('toaster').hidden=true;
+  locating.forceCalibrate(ok=>{
+   if(ok&&loc.guiding)centerMarker(true,true);
+   notify(ok?'校准成功':'校准失败',true);
+  });
   break;
  case 'navArrive':locating.arrive();break;
  case 'prefer':
@@ -983,7 +970,7 @@ function hit(x,y){
 }
 function clickMap(x,y){
  if(body.classList.contains("clean"))return;
- if(loc.guiding&&!s.calibrating){
+ if(loc.guiding){
   if(loc.track?.p&&M.distance(v.at(loc.track.p),[x,y])<28)onClick('navCenter');
   return;
  }

@@ -12,37 +12,54 @@
 #navCompass[aria-pressed=true]{background:var(--soft);color:var(--ink)}
 #app.landscape #locateReadout{left:calc(50% + var(--offset)/2);max-width:40%;bottom:calc(var(--bottom) + 12px)}
 #app.clean #locateReadout,#app.opened #locateReadout,#app.locating #scale{display:none}
-#app .navBox{border-radius:12px;margin:6px 3px;padding:9px 11px;color:#144f67;background:#e9f4f7}
-#app .navBox.weak{background:#fff5dc;color:#784914}
-.navCaption{display:flex;align-items:center;font-size:13px;justify-content:space-between;gap:4px}
-#app .navBox .mini{background:#fff;color:inherit;padding:6px 9px;font-size:12px;min-height:33px;max-width:100%;overflow-wrap:anywhere}
-#navActions button{margin-top:7px}
-#navActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-#navHint{font-size:12px;margin:4px 0 0;line-height:1.5}
-#navNext{margin:6px 5px;font-size:14px;font-weight:650;color:#155d80}
-#navState{color:#15675c;font-weight:650}
-#app .navigating .summary{padding:4px 6px}
+/* Keep the signal in the existing title row. The circle key belongs on the map. */
+[data-signal=normal]{--signal:#087458;--dot:#12a37d;--wash:#e5f7ef}
+[data-signal=weak]{--signal:#945008;--dot:#df8b19;--wash:#fff3d9}
+[data-signal=none]{--signal:#ad3c2b;--dot:#e75b41;--wash:#ffede8}
+[data-signal=finding]{--signal:#356480;--dot:#628fa6;--wash:#edf4f7}
+#navState{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;font-size:12px;font-weight:650;line-height:1.5;padding:4px 8px;border-radius:10px;color:var(--signal);background:var(--wash)}
+#navState:before,#locateReadout[data-signal] #locationText:before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--dot)}
+#locateReadout[data-signal] #locationText{color:var(--signal);gap:6px}
+#navRange{position:absolute;bottom:calc(var(--lift) + 14px);left:calc(var(--left) + var(--offset) + 13px);max-width:calc(100% - var(--left) - var(--right) - var(--offset) - 82px);display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:10px;pointer-events:none;font-size:12px;font-weight:600;line-height:1.4;background:rgba(255,255,255,.95);color:#39576d;box-shadow:0 2px 9px #2745521c;font-variant-numeric:tabular-nums}
+#navRange:before{content:"";width:10px;height:10px;border-radius:50%;flex:none;border:1.5px solid #4399e7;background:#dcefff}
+#navRange.estimated:before{border-style:dashed;border-color:#bd691e;background:#fff0d9}
+#app.landscape #navRange{bottom:calc(var(--bottom) + 11px);max-width:calc(100% - var(--offset) - var(--left) - var(--right) - 172px)}
+@media(max-width:680px) and (max-height:680px){
+ #app.landscape #navRange{max-width:calc(100% - var(--offset) - var(--left) - var(--right) - 80px);padding-inline:7px}
+ #app.landscape #navRange:not([hidden])~#scale{display:none}
+}
+#app.clean #navRange,#app.phone.opened #navRange{display:none}
+#app #panel.navigating .summary{padding:6px 4px 2px;align-items:center}
+#app .navigating .summary span{margin:0 6px 0 12px;color:#435f70;font-size:13px;white-space:nowrap}
+#app .navForce{margin-left:auto;min-height:36px;white-space:nowrap;background:#eef3f5;color:#20495f}
+#app .navForce .ico{width:16px;height:16px}
+@media(prefers-reduced-motion:no-preference){
+ .navForce[aria-busy=true] .ico{animation:calibrate 1s linear infinite}
+}
+@keyframes calibrate{to{transform:rotate(360deg)}}
+#app #toaster.calibration{min-width:0;padding:9px 16px;border-radius:12px;font-weight:650}
+.navNextLine{display:flex;align-items:center;justify-content:space-between}
+#navNext{min-width:0;overflow-wrap:anywhere;margin:4px 5px 8px;font-size:14px;font-weight:650;color:#155d80}
+.navNextLine .mini{color:#10674c;background:#e5f7ef;margin:1px 4px 6px 6px}
+#app.landscape .navigating .summary span,#app.tinyWish .navigating .summary span{margin-left:7px;font-size:12px}
+#app.landscape .navForce,#app.tinyWish .navForce{padding-inline:7px;min-height:34px}
+#app.landscape .navigating .systemButton,#app.tinyWish .navigating .systemButton{margin-left:5px;padding-inline:6px}
+#app.landscape #navState,#app.tinyWish #navState{padding-inline:6px}
 #app.phone #locateReadout{width:max-content;max-width:calc(100% - 132px);bottom:calc(var(--lift) + 12px)}
 #app.landscape #locateReadout{width:max-content;max-width:calc(100% - var(--offset) - 130px)}
 .navigating .stop.passed b{color:#60737e;font-weight:500}
 .navigating .stop.nextStop b{color:#145c95;font-weight:800}
-#app.phone #panel.planning.navigating.slim{max-height:min(54%,calc(100% - var(--top) - 138px))}
+#app.phone #panel.planning.navigating.slim:not(.freeSheet){max-height:min(max(calc(348px + var(--bottom)),43%),calc(100% - var(--top) - 138px))}
 #app .navigating .pair{margin-top:5px}
 #app .navConsent{font-size:12px;line-height:1.55;margin:6px 6px;color:#566c76}
 #app .navigating .btnrow button{min-width:0;white-space:nowrap}
-#app.largeText #page :is(#navQuality,#navHint,#navNext,.navConsent){font-size:15px}
+#app.largeText #page :is(#navNext,.navConsent){font-size:15px}
 #app .mapCredit{font-size:12px;color:#516e7b}
 #app .mapCredit a{color:#17557d;text-underline-offset:3px}
-#app.landscape .navCaption,#app.landscape #navHint{font-size:12px}
-#app.landscape .navBox{padding:6px 9px;margin:4px 2px}
 #app .navArrived{margin:4px 5px 10px;background:#e8f6ef;border-radius:12px;color:#116345;padding:12px;font-size:14px;font-weight:700}
-.doorStop{display:flex;align-items:center;gap:4px}
-.doorStop .step{flex:1;min-width:0}
-.doorStop .mini{flex:none;padding:0 8px;color:#165d77;background:#edf4f6;min-height:35px}
 #app.phone .navigating .stop .step small{margin-left:4px}
 #app.phone .navigating .summary>small:first-child{margin-right:5px}
 #app.phone .navigating.gripOnly~#locateReadout{display:block}
-#app .navigating .navCaption .mini{flex-shrink:0}
 #app.phone .navigating .step b{overflow-wrap:anywhere}
 
 /* Keep map entry unobtrusive. Unknown platforms get a visible shortcut. */
@@ -62,11 +79,12 @@
 .systemPicker p{font-size:12px;line-height:1.5;margin:7px 0 0;color:#4d6670}
 #app.largeText #page .systemPicker :is(b,p,button,span){font-size:15px}
 #app .planning .pagehead h2{flex-shrink:0;min-width:max-content}
-#app .planning #navState{min-width:0;text-align:right;overflow-wrap:anywhere}
 #app.landscape .systemPicker{padding:8px 9px;margin:5px 3px}
 
 /* Reuse the walking card while the temporary origin is being resolved. */
-#app .originBox{margin:6px 3px 9px;font-size:13px}
+#app .originBox{margin:6px 3px 9px;font-size:13px;border-radius:12px;padding:9px 11px;color:#144f67;background:#e9f4f7}
+#app .originBox.weak{background:#fff5dc;color:#784914}
+#app.landscape .originBox{padding:6px 9px;margin:4px 2px}
 .originBox p{margin:3px 0 7px;line-height:1.5;font-size:12px}
-#app .originBox .mini{padding-inline:12px;min-height:36px}
+#app .originBox .mini{background:#fff;color:inherit;padding:6px 12px;min-height:36px;max-width:100%;overflow-wrap:anywhere}
 #app.largeText #page .originBox,#app.largeText #page .originBox p{font-size:15px}

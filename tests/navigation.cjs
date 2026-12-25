@@ -28,6 +28,26 @@ const button=(p,act,id)=>p.locator('[data-act="'+act+'"]'+(id==null?'':'[data-id
 const press=(p,a,id)=>button(p,a,id).tap();
 const text=(p,css)=>p.locator(css).first().innerText();
 const waitText=(p,css,s)=>p.locator(css).filter({hasText:s}).first().waitFor();
+async function signal(p,level){
+  const label={normal:'信号正常',weak:'信号弱',none:'无信号',finding:'定位中'}[level];
+  const state=p.locator('#navState[data-signal="'+level+'"]');
+  await state.waitFor();
+  assert.equal(await state.innerText(),label);
+}
+async function range(p,walking=false,direction){
+  const node=p.locator('#navRange');
+  await node.waitFor();
+  const value=await node.innerText();
+  assert.match(value,/预估范围\s*[1-9]\d*\s*米/);
+  assert.equal(value.includes('步行估算'),walking,value);
+  if(direction)assert.match(await node.getAttribute('aria-label'),direction);
+}
+async function unlocated(p,level){
+  await signal(p,level);
+  assert.equal(await text(p,'.summary strong'),'—');
+  assert.equal(await p.locator('#navRange').isVisible(),false);
+  assert.equal(await button(p,'navArrive').isVisible(),false);
+}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const options=(width,height)=>phone(engine,{width,height});
 const errors=[];
@@ -95,10 +115,16 @@ async function platformAPI(browser,url){
     if(android)assert.doesNotMatch(await text(p,'#page'),/Safari|iPhone/);
     await shots(p,'planned');
     await press(p,'navStart');
-    await waitText(p,'#navState','系统定位');
+    await signal(p,'normal');await range(p);
     assert.equal(await text(p,'.summary strong'),'243');
+    // Real browser providers can repeat the identical fix while stationary.
+    await press(p,'navForce');
+    await waitText(p,'#toaster',/^校准成功$/);
+    assert.equal(await text(p,'.summary strong'),'243');
+    await press(p,'navForce');
     await ctx.setGeolocation(ll(12,0));
     await waitText(p,'.summary strong','231');
+    await waitText(p,'#toaster',/^校准成功$/);
     await shots(p,engine+'-position');
     await checkControls(p);
     await press(p,'overview');await press(p,'navCenter');await press(p,'navStop');
@@ -116,9 +142,10 @@ async function platformAPI(browser,url){
     assert.equal(await text(p,'.summary strong'),'227');
     await checkControls(p);await shots(p,'current-origin');
     await press(p,'navStart');
-    assert.equal(await button(p,'navAnchor').count(),0);
+    assert.equal(await button(p,'navForce').innerText(),'强制校准');
     await ctx.setGeolocation(ll(23,0));
     await waitText(p,'.summary strong','220');
+    await signal(p,'normal');await range(p);
     await press(p,'navStop');
     assert.equal(await p.locator('.steps').count(),0);
     assert.equal((await button(p,'from').locator('b').innerText()),'当前位置');
@@ -130,21 +157,26 @@ async function platformAPI(browser,url){
 
 // Synthetic event streams allow repeatable tests of loss, drift,
 // delayed fixes, missing permissions and recovery, without using phone data.
-function synthetic(){
+function synthetic(missing=false){
   const android=/Android/.test(navigator.userAgent);
   const firefox=/Firefox/.test(navigator.userAgent);
-  let time=Date.now(),seq=0,touches=0;
+  let time=Date.now(),seq=0,touches=0,retired;
   const listeners=new Map(),samples=[];
   Date.now=()=>time;
   let permission='granted';
   const fake={get count(){return listeners.size}, get prompts(){return touches},
     get samples(){return samples.length},
-    sample(point){
-      const {ok,options}=samples.shift();
-      ok({timestamp:time,coords:point});
+    sample(point,index=0){
+      const {ok,options}=samples.splice(index,1)[0];
+      ok({timestamp:++time,coords:point});
       return options;
     },
-    next(ms){time+=ms},
+    late(point){retired({timestamp:++time,coords:point})},
+    hidden(hidden){
+      Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:hidden?'hidden':'visible'});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
     permit(s){permission=s},
     good(point,ms=1000){
       time+=ms;
@@ -170,10 +202,11 @@ function synthetic(){
     }
   };
   window.sensors=fake;
-  Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+  if(missing)delete Navigator.prototype.geolocation;
+  else Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
     watchPosition(good,bad){listeners.set(++seq,[good,bad]);return seq},
     getCurrentPosition(ok,fail,options){samples.push({ok,fail,options})},
-    clearWatch(id){listeners.delete(id)}
+    clearWatch(id){retired=listeners.get(id)[0];listeners.delete(id)}
   }});
   for(const key of ['DeviceMotionEvent','DeviceOrientationEvent']){
     if(!window[key])window[key]=function(){};
@@ -193,17 +226,27 @@ async function replay(browser,url,width,height){
   const move=(seconds,z=1.5)=>p.evaluate(([s,head,z])=>window.sensors.walk(s,head,z),[seconds,w.CPGeo.toTrue(90)-w.CPGeo.declination,z]);
   const left=async()=>Number(await text(p,'.summary strong'));
   const counts=()=>p.evaluate(()=>[sensors.count,sensors.prompts]);
+  // An older periodic request can still be queued after revoking permission.
+  // Identify the request issued by this gesture and deliver it independently.
+  async function force(){
+    const index=await p.evaluate(()=>sensors.samples);
+    await press(p,'navForce');
+    assert.equal(await p.evaluate(()=>sensors.samples),index+1);
+    return (x,y)=>p.evaluate(([c,i])=>sensors.sample(c,i),[ll(x,y),index]);
+  }
   try{
     assert.deepEqual(await counts(),[0,0]);
     await enterRoute(p,url);
     assert.deepEqual(await counts(),[0,0]);
     await press(p,'navStart');
     assert.deepEqual(await counts(),[1,android?0:2]);
+    await unlocated(p,'finding');
     await checkControls(p);
-    await loss(2);await shots(p,'waiting-'+tag);
-    await move(3);assert(Number.isNaN(await left()),'no estimate without an anchor');
-    await press(p,'navAnchor');
+    await loss(2);await unlocated(p,'none');await shots(p,'waiting-'+tag);
+    await move(3);await unlocated(p,'none');
+    await gps(0,0);await signal(p,'normal');await range(p);
     assert.equal(await left(),243);
+    await loss(2);await signal(p,'none');await range(p);
     await move(3,0);assert.equal(await left(),243,'stationary phone moved');
     await ctx.setOffline(true);
     const calls=[];
@@ -211,27 +254,34 @@ async function replay(browser,url,width,height){
     await move(9);
     const estimate=await left();
     assert(estimate>=228&&estimate<=235,'unexpected estimate '+estimate);
-    await waitText(p,'#navState','步行估算');
-    await waitText(p,'#navHint',/暂无可靠定位，按步数(和朝向|沿蓝线)估算/);
-    if(android)await waitText(p,'#navHint','按步数和朝向');
+    await signal(p,'none');await range(p,true,android?/手机朝向/:undefined);
     await shots(p,'steps-'+tag);
     await checkControls(p);
     await gps(18,0);
-    await waitText(p,'#navState','系统定位');assert.equal(await left(),225);
+    await signal(p,'normal');await range(p);assert.equal(await left(),225);
     assert.notEqual(estimate,225,'test must exercise a real correction');
     await gps(20,0,1000,90);
+    await signal(p,'weak');await range(p);
     assert.equal(await left(),225,'coarse fix moved precise location');
     await gps(21,0);assert.equal(await left(),222);
     await shots(p,'corrected-'+tag);
     await press(p,'prefer','1');await checkControls(p);
+    assert.equal(await button(p,'prefer','1').getAttribute('aria-pressed'),'true');
+    assert.equal(await left(),222);
     await press(p,'overview');await shots(p,'progress-'+tag);
     await press(p,'navCenter');await press(p,'navStop');
     assert.equal((await counts())[0],0);
     await press(p,'navStart');await loss(1);await shots(p,'denied-'+tag);
-    await waitText(p,'#navHint','定位未授权');
-    await press(p,'navRetry');assert.equal((await counts())[0],1);
-    await gps(0,0);
-    await gps(243,0,110000);await waitText(p,'#navHint','目的地附近');
+    await unlocated(p,'none');assert.equal((await counts())[0],0);
+    const retry=await force();
+    const opts=await retry(0,0);
+    assert(opts.enableHighAccuracy&&opts.maximumAge===0);
+    await waitText(p,'#toaster',/^校准成功$/);
+    await signal(p,'normal');await range(p);
+    assert.equal((await counts())[0],1);
+    assert.equal(await button(p,'navArrive').isVisible(),false);
+    await gps(243,0,110000);await button(p,'navArrive').waitFor();
+    assert.equal(await text(p,'.pagehead h2'),'正在导航');
     await gps(243,0,2100);
     await p.locator('.navArrived').waitFor();
     assert.equal(await left(),0);
@@ -242,22 +292,35 @@ async function replay(browser,url,width,height){
     await ctx.setOffline(false);
     await p.reload();await p.locator('#app').waitFor();
     await enterRoute(p,url,'normal','壹A01');
-    await press(p,'navStart');await loss(2);await press(p,'navAnchor');
-    await button(p,'navDoor').tap();assert((await left())<320);
-    const markCount=(await counts())[1];
-    await press(p,'navPick');assert.equal((await counts())[0],0);
-    await waitText(p,'.pagehead h2','选择我所在的地点');
-    await press(p,'back');await waitText(p,'.pagehead h2','正在导航');
-    assert.equal((await counts())[0],1);
-    await press(p,'navPick');await p.locator('#search').fill('贰T69');await press(p,'choose','贰T69');
-    await waitText(p,'.pagehead h2','正在导航');
-    assert.equal(await left(),201);assert.deepEqual(await counts(),[1,markCount]);
-    await shots(p,'reanchor-'+tag);
-    await p.evaluate(()=>sensors.bad(1));
-    await press(p,'navPick');await p.locator('#search').fill('中央广场');await press(p,'choose','hub');
-    await waitText(p,'.pagehead h2','正在导航');assert.deepEqual(await counts(),[0,markCount]);
-    await press(p,'back');assert.equal((await counts())[0],0);
-    console.log(label,tag, {estimate,corrected:225,arrival:0},'denied, stationary, recovery, offline, gate calibration and cleanup passed');
+    await press(p,'navStart');await gps(71,70);
+    assert.equal(await left(),281);
+    const prompts=(await counts())[1];
+    const interrupted=await force();
+    await p.evaluate(()=>sensors.hidden(true));
+    assert.deepEqual(await counts(),[0,prompts]);
+    // Both replies lie further down the same path. Either would advance the
+    // walk if delivered, even with the tracker's jump rejection enabled.
+    await interrupted(71,65);
+    await p.evaluate(()=>sensors.hidden(false));
+    assert.deepEqual(await counts(),[1,prompts]);
+    await p.evaluate(c=>sensors.late(c),ll(71,60));
+    await signal(p,'finding');
+    assert.equal(await left(),281,'a callback from before suspension changed progress');
+    assert.equal(await p.locator('#toaster').isVisible(),false);
+    // A fresh reading in another hall must replan to the same booth.
+    const [x,y]=w.MapCP.index['贰T69'].at;
+    await gps(x,y,18000);await signal(p,'normal');
+    assert.equal(await left(),201);
+    assert.match(await button(p,'to').innerText(),/壹A01/);
+    await shots(p,'reacquired-'+tag);
+    await loss(1);await unlocated(p,'none');
+    assert.deepEqual(await counts(),[0,prompts]);
+    const abandoned=await force();
+    await press(p,'back');await abandoned(0,0);
+    assert.deepEqual(await counts(),[0,prompts]);
+    assert.equal(await p.locator('#toaster').isVisible(),false);
+    assert.equal(await p.evaluate(()=>sessionStorage.getItem('cpmap.cp33.lastfix.1')),null);
+    console.log(label,tag, {estimate,corrected:225,arrival:0},'denied, stationary, recovery, offline, force calibration, resume and cleanup passed');
   }catch(e){await shots(p,'failed-'+tag);throw e}
   finally{await ctx.close()}
 }
@@ -271,41 +334,47 @@ async function switchRoutes(browser,url){
     await press(p,'navStart');
     await fire(0,0);
     await fire(400,400);
-    await waitText(p,'#navState','场馆范围外');
+    await unlocated(p,'none');
     assert.equal(await p.locator('.steps').isVisible(),false);
-    await fire(3,0);await waitText(p,'#navState','系统定位');
+    await fire(3,0);await signal(p,'normal');
     await fire(0,20,18000);
-    await waitText(p,'#navState','系统定位');
+    await signal(p,'normal');
     const off=await text(p,'#page .steps');
     assert.match(off,/当前位置/);
     assert.equal(await p.locator('.spot b').last().innerText(),'COS 入口');
     await shots(p,'rerouted');
     await press(p,'overview');await press(p,'navCenter');
-    await press(p,'grip');await waitText(p,'#locateReadout','正在导航');
+    await press(p,'grip');await waitText(p,'#locateReadout','信号正常');
+    assert.equal(await p.locator('#navRange').isVisible(),false);
     await p.evaluate(()=>{sensors.bad(2);sensors.walk(4)});
-    await waitText(p,'#locateReadout',/步行估算.*手机步数/);
+    await waitText(p,'#locateReadout','无信号');await waitText(p,'#locateReadout','步行估算');
     await p.waitForFunction(()=>sensors.samples===1);
     const sampleOptions=await p.evaluate(c=>sensors.sample(c),ll(0,24));
     assert(sampleOptions.enableHighAccuracy&&sampleOptions.maximumAge===0&&sampleOptions.timeout<=3000);
-    await waitText(p,'#locateReadout','系统定位');
+    await waitText(p,'#locateReadout','信号正常');
+    assert.doesNotMatch(await text(p,'#locateReadout'),/步行估算/);
     await press(p,'navReadout');
+    await signal(p,'normal');await range(p);
     await press(p,'navStop');
     await press(p,'back');await p.reload();await p.locator('#tabs').waitFor();
-    await enterRoute(p,url,'壹A01','壹A03');
-    await press(p,'navStart');await p.evaluate(()=>sensors.bad(2));
-    await press(p,'navAnchor');
+    await enterRoute(p,url,'壹A01','壹A10');
+    await press(p,'navStart');
+    const [x,y]=w.MapCP.index['壹A01'].at;
+    await fire(x,y);
+    assert.equal(await button(p,'navArrive').isVisible(),false);
+    await p.evaluate(()=>sensors.bad(2));
     await p.evaluate(()=>sensors.walk(5,null));
     await button(p,'navArrive').waitFor();
     assert.equal(await text(p,'.pagehead h2'),'正在导航');
-    await waitText(p,'#navHint',/按步数沿蓝线估算.*核对/);
+    await signal(p,'none');await range(p,true);
     await press(p,'navArrive');await p.locator('.navArrived').waitFor();
     await press(p,'navStop');
     await p.reload();await p.locator('#app').waitFor();
     await p.evaluate(()=>sensors.permit('denied'));
     await enterRoute(p,url);
-    await press(p,'navStart');await p.evaluate(()=>sensors.bad(1));
-    await waitText(p,'#navHint','定位');
-    await press(p,'navAnchor');await p.evaluate(()=>sensors.walk(5,null));
+    await press(p,'navStart');await fire(0,0);
+    await p.evaluate(()=>{sensors.bad(2);sensors.walk(5,null)});
+    await signal(p,'none');await range(p);
     assert.equal(await text(p,'.summary strong'),'243');
     await press(p,'navStop');
     assert.equal(await p.evaluate(()=>sensors.count),0);
@@ -314,8 +383,8 @@ async function switchRoutes(browser,url){
   finally{await ctx.close()}
 }
 
-// A host app may omit sensor APIs, grant only coarse position or continue
-// reporting coordinates outside the venue even after manual confirmation.
+// A host app may omit sensor APIs, grant only coarse position or repeatedly
+// report coordinates outside the venue. Only a live fix can start an estimate.
 async function androidFallbacks(browser,url){
   const noAPI=await browser.newContext(options(360,740));
   await noAPI.addInitScript(()=>{
@@ -335,6 +404,17 @@ async function androidFallbacks(browser,url){
     assert.equal(await button(p,'navStart').count(),0);
     await press(p,'overview');assert.equal(await text(p,'.summary strong'),'341');
   }finally{await noAPI.close()}
+  const motionOnly=await browser.newContext(options(360,740));
+  await motionOnly.addInitScript(synthetic,true);
+  try{
+    const p=await open(motionOnly,url);
+    await enterRoute(p,url);await press(p,'navStart');
+    await p.evaluate(()=>sensors.walk(4));
+    await unlocated(p,'none');
+    await press(p,'navForce');await waitText(p,'#toaster',/^校准失败$/);
+    await unlocated(p,'none');
+    await press(p,'navStop');
+  }finally{await motionOnly.close()}
   const ctx=await browser.newContext(options(360,740));
   await ctx.addInitScript(synthetic);
   const p=await open(ctx,url);
@@ -343,7 +423,7 @@ async function androidFallbacks(browser,url){
     await p.locator('#floatInfo').tap();await waitText(p,'.explain','运动传感器');
     assert.doesNotMatch(await text(p,'.explain'),/Safari|iPhone/);await press(p,'back');
     await enterRoute(p,url);await press(p,'navStart');
-    await fire(0,300);await waitText(p,'#navHint','精确位置');
+    await fire(0,300);await unlocated(p,'weak');
     await shots(p,'approximate');
     // The plaza → COS route is horizontal. Measure the actual red pin on the
     // canvas against the zoom rail, including the pin's 10 px outer ring.
@@ -357,22 +437,29 @@ async function androidFallbacks(browser,url){
         const i=x*4;
         if(Math.abs(pixels[i]-238)<5&&Math.abs(pixels[i+1]-89)<5&&Math.abs(pixels[i+2]-54)<5)red.push(x);
       }
-      if(!red.length||y<zoom.top||y>zoom.bottom)return null;
-      return zoom.left-(red[0]+red[red.length-1]+1)/2*rect.width/canvas.width-10;
+      if(!red.length)return null;
+      // A shorter navigation card can put the pin above the zoom rail.
+      // Measure its nearest edge or corner with the same 10 px pin radius.
+      const x=rect.left+(red[0]+red[red.length-1]+1)/2*rect.width/canvas.width;
+      return Math.hypot(Math.max(zoom.left-x,x-zoom.right,0),Math.max(zoom.top-y,y-zoom.bottom,0))-10;
     });
     assert(clearance!==null&&clearance>=3,'unobscured red pin clearance: '+clearance);
     console.log(label,'360x740 endpoint clearance',clearance,'CSS px');
-    await fire(840,8);await waitText(p,'#navState','场馆范围外');
-    await press(p,'navAnchor');await fire(838,8);await waitText(p,'#navHint','保留手动校准');
+    await fire(840,8);await unlocated(p,'none');
+    await fire(838,8);await unlocated(p,'none');
     await p.evaluate(()=>sensors.walk(5));
-    await waitText(p,'#navState','步行估算');
+    await unlocated(p,'none');
+    await fire(0,16);await signal(p,'weak');await range(p);
+    await fire(0,15);await signal(p,'normal');await range(p);
+    await p.evaluate(()=>{sensors.bad(2);sensors.walk(5)});
+    await signal(p,'none');await range(p,true);
     assert(Number(await text(p,'.summary strong'))<242);
     await fire(12,5);await waitText(p,'.summary strong','231');
     await p.evaluate(()=>sensors.bad(1));
-    assert.equal(await text(p,'.summary strong'),'—');
+    await unlocated(p,'none');
     assert.equal(await p.evaluate(()=>sensors.count),0);
     await press(p,'navStop');
-    console.log(label,'no APIs, approximate permissions, repeated outside reports, manual steps, recovery and revocation passed');
+    console.log(label,'missing APIs, approximate permissions, repeated outside reports, step estimates, recovery and revocation passed');
   }catch(err){await shots(p,'fallback-failed');throw err}
   finally{await ctx.close()}
 }
@@ -437,7 +524,7 @@ async function httpUpgrade(browser,url){
   try{
     console.log(label,browser.version());
     if(engine==='chromium')await require('./chrome-sensors.cjs')(browser,url,
-      {options,ll,open,enterRoute,press,text,waitText,shots});
+      {options,ll,open,enterRoute,press,text,waitText,shots,signal,range});
     if(!process.env.SKIP_SYSTEM)await platformAPI(browser,url);
     if(android)await androidFallbacks(browser,url);
     for(const [width,height] of (android?[[360,800],[320,568],[720,280]]:[[402,874],[320,568],[844,390]]))

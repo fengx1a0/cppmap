@@ -25,6 +25,7 @@ var icons={
  leave:'<path d="M11 4H4v16h7M10 12h11m-4-4 4 4-4 4"/>',
  entry:'<path d="M13 4h7v16h-7M3 12h11m-4-4 4 4-4 4"/>',
  booth:'<path d="M4 20V10m16 10V10M3 20h18M5 4h14l2 6q-3 4-6 0-3 4-6 0-3 4-6 0ZM9 20v-5h6v5"/>',
+ refresh:'<path d="M20 10a8.2 8.2 0 0 0-14-4L3.5 8.5M3.5 4v4.5H8M4 14a8.2 8.2 0 0 0 14 4l2.5-2.5M20.5 20v-4.5H16"/>',
  center:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
 };
 function ico(n){return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">'+(icons[n]||icons.service)+'</svg>'}
@@ -119,12 +120,12 @@ function browse(s){
 }
 function search(s){
  const q=s.query.trim(),term=M.normalize(q),from=s.choosing==='from';
- const title=s.calibrating?'选择我所在的地点':from?'选择起点':s.choosing==='to'?'选择终点':'搜索地图';
+ const title=from?'选择起点':s.choosing==='to'?'选择终点':'搜索地图';
  const restricted=p=>from?M.nav.restricted(p,s.to):M.nav.restricted(s.from,p);
  const result=p=>row(p,restricted(p));
  if(!q){
   var recent=s.fav.filter(function(id){return M.index[id]&&!s.done[id]}).slice(0,4).map(function(id){return M.index[id]});
-  const here=from&&!s.calibrating?btn('originHere','<span>'+ico('center')+'使用当前位置</span>'+ico('right'),'action'):'';
+  const here=from?btn('originHere','<span>'+ico('center')+'使用当前位置</span>'+ico('right'),'action'):'';
   return head(title)+wrap(here+section('试试搜索')+quick(['贰T69','捌I31','CPS03','创摊','林塞街道','集章','卫生间','寄存','肯德基'])+(recent.length?section('我的心愿单')+recent.map(result).join(''):'')+section('常用地点')+['normal','cos','vip','hub','west','north','bag','med'].map(k=>result(M.index[k])).join('')+section('按馆浏览')+M.H.slice(1).map(h=>result(h.poi)).join(''))
  }
  const parking=/^(停车|停车场|接驳|打车|网约车|p2|p16)$/.test(term);
@@ -263,7 +264,7 @@ function originPrompt(s){
   idle:['从当前位置出发','允许定位后，按你所在的位置规划路线。']
  };
  const [label,hint]=messages[state]||messages.unavailable;
- const box='<div id="originStatus" data-state="'+esc(state)+'" class="navBox originBox'+
+ const box='<div id="originStatus" data-state="'+esc(state)+'" class="originBox'+
    (waiting||upgrade||state==='idle'?'':' weak')+'"><div role="status"><b>'+label+'</b><p>'+hint+'</p></div>'+
    btn('originEntry','从常服普票入口出发','mini')+'</div>';
  const retry=upgrade?btn('originUpgrade',ico('center')+'用 HTTPS 定位','accent'):
@@ -280,7 +281,7 @@ function journey(s){
  var pair='<div class="pair"><div>'+endpoint('from',a,'起')+endpoint('to',b,'终')+'</div>'+btn('swap',ico('swap'),'quiet',null,'互换起终点')+'</div>';
  const expanded=s.systemOpen??!loc.mobile;
  const controls=arrived?'<span class="small">已结束导航</span>':
-   (tracking?'<span class="small" id="navState"></span>':'')+window.CPNavUI.systemButton(loc,expanded,ico);
+   (tracking?'<span id="navState" role="status"></span>':'')+window.CPNavUI.systemButton(loc,expanded,ico);
  const top=head(tracking?'正在导航':'步行路线',controls);
  const content=body=>top+wrap((arrived?'':window.CPNavUI.systemPicker(loc,expanded))+body);
  var start=pair+preferences(s)+accessLink(a&&a.k==='entry'?a.id:null);
@@ -300,27 +301,28 @@ function journey(s){
  if(r.preference&1&&r.narrow)notices.push('约 '+r.narrow+' 米较窄');
  var detail=(r.exitsSeven?'7.1 馆仅从广场侧 01 门出馆。':'')+(notices.length?notices.join('，')+'，请留意分流。':'门禁、客流以现场为准。');
  const remain=arrived?0:Math.round(r.dist);
- var sm='<div class="summary">'+(tracking?'<small>剩余</small>':'')+'<strong>'+remain+'</strong><small>米</small><span>'+(arrived?'已到达附近':'约 '+r.minutes+' 分钟')+'</span></div>';
+ const force=tracking?btn('navForce',ico('refresh')+'强制校准','mini navForce'):'';
+ var sm='<div class="summary">'+(tracking?'<small>剩余</small>':'')+'<strong>'+remain+'</strong><small>米</small><span>'+(arrived?'已到达附近':'约 '+r.minutes+' 分钟')+'</span>'+force+'</div>';
  var list='<div class="steps">'+r.stops.map(function(q,n){
   var delta=n?Math.round(q.d-r.stops[n-1].d):0;
   var tag=q.hall?'<em class="doorKind'+(q.main?' primary':'')+'">'+(q.main?'主门':'普通门')+'</em>':'';
   var sign=btn('step','<i></i><b>'+esc(q.label)+tag+'</b><small>'+(n?delta+' 米':'出发')+'</small>','step',String(n));
-  const confirm=tracking&&q.kind==='door'?btn('navDoor','我在此门','mini',String(n),'我在此门，校准到'+q.label):'';
-  return '<div class="stop'+(confirm?' doorStop':'')+'">'+sign+confirm+'</div>'
+  return '<div class="stop">'+sign+'</div>'
  }).join('')+'</div>'+intro('点步骤可看地图位置。按每分钟 66 米估算，不含排队时间。');
  const footer=window.CPNavUI.footer(s,btn,ico);
  const notice='<p class="routeNotice'+(notices.length?' warn':'')+'">'+esc(detail)+'</p>';
  let body=start+sm+notice+list;
  if(tracking){
-  body=window.CPNavUI.panel(s,btn)+sm+'<div id="navNext"></div>'+pair+preferences(s)+notice+list+accessLink(a?.k==='entry'?a.id:null);
+  const next='<div class="navNextLine"><div id="navNext"></div>'+btn('navArrive','确认到达','mini')+'</div>';
+  body=sm+next+pair+preferences(s)+notice+list+accessLink(a?.k==='entry'?a.id:null);
  }else if(arrived){
   body='<div class="navArrived" role="status">已到 '+esc(M.nav.title(b))+' 附近，请核对现场标识。</div>'+sm+pair+notice;
  }else if(loc.mobile){
   const consent=loc.upgrade?'实时定位需要 HTTPS。切换后保留这条路线。':
    !loc.secure?'当前环境不支持安全定位。请用系统浏览器打开 HTTPS 地图。':
    !loc.canGuide?'当前浏览器未开放定位和运动数据。可查看全程，或用系统浏览器打开。':
-   loc.geoMissing?'当前浏览器未开放定位。开始后可确认起点，按步数估算。':
-   a.k==='position'?'定位范围约 '+Math.ceil(Math.hypot(window.CPGeo.uncertainty,a.accuracy))+' 米。空心箭头指示出发方向。开始导航后持续定位，结合步数和朝向校正。':
+   loc.geoMissing?'当前浏览器未开放定位，仍可查看路线。':
+   a.k==='position'?'预估范围 '+Math.ceil(Math.hypot(window.CPGeo.uncertainty,a.accuracy))+' 米。空心箭头指示出发方向。开始导航后持续定位，结合步数和朝向校正。':
    '开始导航会使用定位和可用的运动数据，仅在本机处理。';
   body=start+sm+notice+'<p class="navConsent">'+consent+'</p>'+list;
  }
@@ -333,9 +335,9 @@ function about(s){
  (s.loc?.mobile?'<strong>手机定位</strong><p>'+(s.loc.android?
  '请用 HTTPS 打开，开启手机定位，并允许浏览器和本网站使用精确位置。若无法计步，请检查网站的运动传感器权限。应用内打不开定位时，可用 Chrome 打开。':
  '请在 HTTPS 页面允许 Safari 使用精确位置与运动数据。')+
- '蓝色表示系统定位，橙色表示上次位置、手动校准或估算。范围圈为误差参考，无法精确区分相邻摊位或楼层。</p>'+
+ '蓝色表示系统定位，橙色表示上次位置或估算。圆圈半径是预估范围，无法精确区分相邻摊位或楼层。</p>'+
  '<p>实心箭头表示行进方向或手机朝向，空心箭头只指示路线。没有可靠方向和路线时显示圆点。在首页定位后可点「看朝向」开启罗盘。</p>'+
- '<p>请保持此页在前台，手机顶部朝行进方向。导航时约 3 秒没有新位置会尝试刷新。失去定位后按实测步数沿蓝线估算。可点「我在此门」或「按地点校准」，选择眼前的地标。</p>'+
+ '<p>请保持此页在前台，手机顶部朝行进方向。导航时约 3 秒没有新位置会尝试刷新。失去定位后按实测步数沿蓝线估算。点「强制校准」会重新获取手机位置。</p>'+
  '<p>仅在本标签页参考 15 分钟内的最近可靠馆内位置。结束导航后停止监听。应用不会把位置和运动数据写入心愿或发给服务器。</p>':'')+
  (s.loc?.ios&&s.loc.secure?'<p class="mapCredit"><a href="./check/" target="_blank" rel="noopener noreferrer">iPhone 定位自测</a> · 测步行距离和定位偏差</p>':'')+
  '<strong>逛展地图 · AisleMap</strong><p class="mapCredit">原版应用「小多web」由多不会（duobuhui）制作。本版由 fengx1a0 改编维护。</p>'+

@@ -159,7 +159,7 @@ async function exercise(engine,url){
       assert.equal(active.watches,1);
       assert.equal(active.prompts,engine==='webkit'?2:0);
       await reply(p,2);
-      await p.locator('#navState',{hasText:'系统定位'}).waitFor();
+      await p.locator('#navState',{hasText:'信号正常'}).waitFor();
       await press(p,'navStop');
       const after=await counts(p);
       assert.equal(after.watches+after.listeners,0);

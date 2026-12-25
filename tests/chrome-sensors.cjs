@@ -7,7 +7,8 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 module.exports=async function checkProviders(browser,url,tools){
   for(const generic of [false,true])await sample(browser,url,tools,generic);
 };
-async function sample(browser,url,{options,ll,open,enterRoute,press,text,waitText,shots},generic){
+async function sample(browser,url,tools,generic){
+  const {options,ll,open,enterRoute,press,text,waitText,shots,signal,range}=tools;
   const ctx=await browser.newContext({...options(412,915),geolocation:ll(0,0),
     permissions:['geolocation','accelerometer','gyroscope','magnetometer']});
   if(generic)await ctx.addInitScript(()=>{
@@ -35,12 +36,12 @@ async function sample(browser,url,{options,ll,open,enterRoute,press,text,waitTex
     await supply('relative-orientation',rotation(145));
     await enterRoute(p,url);
     await press(p,'navStart');
-    await waitText(p,'#navState','系统定位');
+    await signal(p,'normal');await range(p);
     // The test provider reports very large uncertainty. The app must keep
     // the prior fix and wait for actual movement, even when the site is offline.
     await ctx.setOffline(true);
     await ctx.setGeolocation(ll(85,0,400));
-    await waitText(p,'#navState','上次定位');
+    await signal(p,'weak');await range(p);
     await wait(450);
     assert.equal(await text(p,'.summary strong'),'243');
     const start=performance.now();
@@ -57,14 +58,12 @@ async function sample(browser,url,{options,ll,open,enterRoute,press,text,waitTex
       await wait(Math.max(0,(frame+1)*1000/30+start-performance.now()));
     }
     const remaining=Number(await text(p,'.summary strong'));
-    const hint=await text(p,'#navHint');
-    console.log('Chrome emulated providers',source,remaining,hint);
+    console.log('Chrome emulated providers',source,remaining,await text(p,'#navRange'));
     assert(remaining>=233&&remaining<=241);
-    assert.equal(await text(p,'#navState'),'步行估算');
-    assert.match(hint,/暂无可靠定位，按步数和朝向估算/);
+    await signal(p,'weak');await range(p,true,/手机朝向/);
     await shots(p,generic?'chrome-accelerometer':'chrome-providers');
     await ctx.setGeolocation(ll(17,0));
-    await waitText(p,'#navState','系统定位');await waitText(p,'.summary strong','226');
+    await signal(p,'normal');await range(p);await waitText(p,'.summary strong','226');
     await press(p,'navStop');
     assert.equal(await text(p,'.summary strong'),'243');
     await ctx.setOffline(false);

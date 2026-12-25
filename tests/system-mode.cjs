@@ -1,4 +1,4 @@
-// Phone profiles only. No coordinates, real sensor permissions or cloud writes.
+// Phone profiles and synthetic venue positions only. No real permissions or cloud writes.
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
@@ -20,7 +20,7 @@ function simulate(mode){
   if(mode==='blocked'){
     for(const key of ['localStorage','sessionStorage'])Object.defineProperty(window,key,{get:blocked});
   }
-  const watches=new Set(),listeners=new Map();
+  const watches=new Map(),listeners=new Map();
   let requests=0,subscriptions=0;
   window.sensorCounts=()=>({requests,subscriptions,watches:watches.size,
     active:[...listeners].flatMap(([type,set])=>Array(set.size).fill(type)).sort()});
@@ -42,10 +42,14 @@ function simulate(mode){
     return;
   }
   Object.defineProperty(navigator,'geolocation',{value:{
-    watchPosition(){watches.add(++requests);return requests},
+    watchPosition(ok){watches.set(++requests,ok);return requests},
     clearWatch(id){watches.delete(id)},
     getCurrentPosition(){requests++}
   }});
+  window.sendPosition=(x,y)=>{
+    const [latitude,longitude]=CPGeo.unproject(x,y);
+    for(const ok of [...watches.values()])ok({timestamp:Date.now(),coords:{latitude,longitude,accuracy:4}});
+  };
   for(const key of ['DeviceMotionEvent','DeviceOrientationEvent']){
     if(!window[key])window[key]=function(){};
     Object.defineProperty(window[key],'requestPermission',{value:async()=>{requests++;return 'granted'}});
@@ -64,6 +68,14 @@ async function monitoring(p,system){
   assert.deepEqual(active,expected);
 }
 const distance=async p=>Number(await p.locator('.summary strong').innerText());
+async function locate(p){
+  assert.equal(await p.locator('#navState').innerText(),'定位中');
+  assert(Number.isNaN(await distance(p)),'the selected entrance was treated as a live fix');
+  // The phone is already in the gallery beyond the first door of Hall 7.1.
+  await p.evaluate(()=>sendPosition(71,70));
+  assert.equal(await p.locator('#navState[data-signal="normal"]').innerText(),'信号正常');
+  return distance(p);
+}
 const unknown=/选择系统|未识别/;
 const label=async(p,expected)=>assert.match((await button(p,'navSystem').innerText()).replace(/\s/g,''),expected);
 async function selected(p,choice){
@@ -126,11 +138,11 @@ async function hidden(p,shot){
   assert.deepEqual(await counts(p),idle);
   await tap(p,'navStart');await label(p,/手动·安卓/);
   await monitoring(p,'android');
-  await tap(p,'navAnchor');await tap(p,'navDoor');
-  const remaining=await distance(p);
-  assert(remaining>0&&remaining<total,'manual door confirmation did not advance the route');
+  const remaining=await locate(p);
+  assert(remaining>0&&remaining<total,'the gallery fix did not advance the route');
   await choose(p,'android','ios');await label(p,/手动·iOS/);
   assert.equal(await p.locator('.pagehead h2').innerText(),'正在导航');
+  assert.equal(await p.locator('#navState').innerText(),'信号正常');
   assert.equal(await distance(p),remaining);
   assert.match(await button(p,'to').innerText(),/壹A01/);
   await monitoring(p,'ios');
@@ -181,7 +193,7 @@ async function scenario(browser,engine,url,mode){
         await planningOnly(p);await tap(p,'overview');
         assert(await p.locator('.steps').isVisible()&&await distance(p)>0);
       }else{
-        await tap(p,'navStart');await tap(p,'navAnchor');assert(await distance(p)>0);
+        await tap(p,'navStart');assert(await locate(p)>0);
         await tap(p,'navStop');await label(p,/手动·iOS/);
         await p.reload();await tap(p,'plan');await label(p,mode==='blocked'?unknown:/手动·iOS/);
       }
