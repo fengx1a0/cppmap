@@ -1,12 +1,13 @@
-// Fixed CP33 wish-list stops. Live positions never participate in a preview.
+// A live position can guide the order. Only fixed CP33 stops enter the preview.
 (function (W) {
   'use strict';
 
   const SHORT_LIST = 7;
   const failure = code => Object.assign(new Error(code), { code });
+  const hasPoint = p => Array.isArray(p?.at) && Number.isFinite(p.at[0]) && Number.isFinite(p.at[1]);
 
   // Minimum open path from index 0. Costs can differ in each direction.
-  function shortest(cost) {
+  function shortest(cost, automatic) {
     const memo = cost.map(() => []);
     function visit(from, mask) {
       if (!mask) return { dist: 0, path: [] };
@@ -16,26 +17,38 @@
         if (!(mask & (1 << to)) || !Number.isFinite(cost[from][to])) continue;
         const tail = visit(to, mask ^ (1 << to));
         const dist = cost[from][to] + tail.dist;
-        if (dist < best.dist) best = { dist, path: [to, ...tail.path] };
+        // Break ties in total walking distance by the shorter approach.
+        const nearer = automatic && from === 0 && best.path && dist === best.dist &&
+          cost[0][to] < cost[0][best.path[0]];
+        if (dist < best.dist || nearer) best = { dist, path: [to, ...tail.path] };
       }
       return memo[from][mask] = best;
     }
-    // Bit zero (the chosen start) is already visited.
+    // Bit zero (the fixed first stop or the ordering origin) is already visited.
     const best = visit(0, (1 << cost.length) - 2);
-    if (!best.path) throw failure('unreachable');
-    return [0, ...best.path];
+    return best.path && [0, ...best.path];
   }
 
-  async function compareRoutes(M, places, route) {
+  async function compareRoutes(M, places, route, automatic) {
     // Start with lower bounds. Only run the expensive map search for a leg
     // that can still improve the order. Never draw an unmeasured connection.
     const cost = places.map(a => places.map(b =>
       M.nav.restricted(a, b) ? Infinity : M.distance(a.at, b.at)));
     const cache = places.map(() => []);
+    let skipApproach = false;
     for (;;) {
-      const path = shortest(cost);
-      const i = path.findIndex((to, i) => i && !cache[path[i - 1]][to]);
+      const path = shortest(cost, automatic);
+      if (!path) {
+        if (!automatic || skipApproach) throw failure('unreachable');
+        // For example, a visitor outside 7.1 cannot enter it. Allow any first
+        // stop for the preview, keeping every restriction between stops.
+        skipApproach = true;
+        cost[0].fill(0);
+        continue;
+      }
+      const i = path.findIndex((to, i) => i > (skipApproach ? 1 : 0) && !cache[path[i - 1]][to]);
       if (i === -1) {
+        if (automatic) path.shift();
         const order = path.map(index => places[index]);
         const legs = path.slice(1).map((to, j) => cache[path[j]][to]);
         return { order, legs };
@@ -57,7 +70,7 @@
     }
     let current = start;
     while (groups.size) {
-      const sameHall = current.h && groups.get(current.h);
+      const sameHall = groups.get(7) || (current.h && groups.get(current.h));
       let best = Infinity, group, index;
       for (const candidates of groups.values()) {
         if (sameHall && candidates !== sameHall) continue;
@@ -112,6 +125,7 @@
 
   async function plan(M, places, startId, preference = 0, options = {}) {
     const ordered = options.ordered === true;
+    const automatic = startId === null && !ordered;
     function checkAbort() {
       if (options.signal?.aborted) throw Object.assign(failure('aborted'), { name: 'AbortError' });
     }
@@ -119,20 +133,28 @@
     if (!Array.isArray(places) || !places.length) throw failure('invalid');
     const ids = new Set();
     for (const p of places) {
-      if (!p || !p.id || M.index[p.id] !== p || p.k === 'position' || p.k === 'external' || ids.has(p.id) ||
-          !Array.isArray(p.at) || !Number.isFinite(p.at[0]) || !Number.isFinite(p.at[1])) throw failure('invalid');
+      if (!hasPoint(p) || !p.id || M.index[p.id] !== p || p.k === 'position' ||
+          p.k === 'external' || ids.has(p.id)) throw failure('invalid');
       ids.add(p.id);
     }
-    if (!ids.has(startId) || ordered && places[0].id !== startId) throw failure('invalid');
-    const start = M.index[startId], rest = places.filter(p => p !== start);
-    if (rest.some((p, i) => M.nav.restricted(ordered ? places[i] : start, p))) throw failure('restricted');
+    let start, rest;
+    if (automatic) {
+      const { origin } = options;
+      start = hasPoint(origin) && M.nav.clear(origin.at, .263) ? origin : M.hub;
+      rest = places;
+    } else {
+      if (!ids.has(startId) || ordered && places[0].id !== startId) throw failure('invalid');
+      start = M.index[startId];
+      rest = places.filter(p => p !== start);
+      if (rest.some((p, i) => M.nav.restricted(ordered ? places[i] : start, p))) throw failure('restricted');
+    }
     if (places.some(p => !M.nav.clear(p.at, .263))) throw failure('unreachable');
     preference = (preference | 0) & 3;
 
     const compare = !ordered && rest.length > 1 && places.length <= SHORT_LIST;
-    // Progress counts route searches. The upper bound excludes return trips
-    // to the first stop and may be reached early when bounds prune candidates.
-    const total = Math.max(1, compare ? rest.length ** 2 : rest.length);
+    // The search never returns to its start. For automatic ordering it can
+    // test one approach per stop as well as every directed pair of stops.
+    const total = Math.max(1, compare ? rest.length ** 2 : places.length - 1);
     let reported = -1;
     function report(done) {
       if (done > reported && (done === 0 || done === total || done - reported >= total / 100)) {
@@ -165,9 +187,13 @@
         return leg;
       }
       try {
-        const trip = compare
-          ? await compareRoutes(M, [start, ...rest], route)
-          : await follow(start, ordered ? rest : nearby(start, rest), route);
+        let trip;
+        if (compare) {
+          trip = await compareRoutes(M, [start, ...rest], route, automatic);
+        } else {
+          const stops = ordered ? rest : nearby(start, rest);
+          trip = await follow(automatic ? stops.next().value : start, stops, route);
+        }
         const result = overview(M, trip, preference, closed);
         report(total);
         if (closed === flow.closed()) return result;

@@ -80,3 +80,23 @@ test('保留位置时没有独立方向就画圆点，有行进方向或手机�
     assert.deepEqual(ui.marker(state),{point:t.p,kind,angle:35,uncertain:true});
   }
 });
+
+test('普通路线在定位失败后显示广场参考全程，导航等候期间不假设已有实测点',()=>{
+  const {ui,loc,state,card}=example();
+  const hub={k:'center',name:'中央广场',at:[0,0]};
+  Object.assign(loc,{guiding:false,on:false,secure:true,canGuide:true,track:null});
+  Object.assign(state,{from:null,defaultOrigin:hub,originStatus:'timeout'});
+  state.route.from=hub;
+  const preview=card();
+  assert.match(preview,/中央广场 · 默认起点/);
+  assert.match(preview,/参考全程.*<strong>80<\/strong>/);
+  for(const action of ['originRetry','originChoose','navStart','overview'])assert.ok(preview.includes('data-act="'+action+'"'));
+  assert.doesNotMatch(preview,/routeShare|routeImport|当前位置|已到达/);
+  assert.equal(ui.marker(state),null);
+  Object.assign(loc,{guiding:true,on:true,track:{p:null,route:null},waiting:true,signal:'finding'});
+  const waiting=card();
+  assert.match(waiting,/定位中/);
+  assert.match(waiting,/参考全程/);
+  assert.doesNotMatch(waiting,/剩余|navArrive|当前位置|navNext/);
+  assert.equal(ui.marker(state),null);
+});

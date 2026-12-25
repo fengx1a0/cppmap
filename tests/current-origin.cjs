@@ -93,6 +93,19 @@ async function locating(p,id=1,to=booth){
   assert.equal(s.requests,id);
   assert.equal(s.prompts+s.subscriptions,0);
 }
+async function plazaRoute(p,state,preference=0){
+  await status(p,state);
+  assert.equal(await endpoint(p,'from'),'中央广场 · 默认起点');
+  assert.equal(await endpoint(p,'to'),booth);
+  await p.locator('.steps').waitFor();
+  const meters=await p.evaluate(([id,pref])=>Math.round(MapCP.nav.route(MapCP.hub,MapCP.index[id],pref).dist),[booth,preference]);
+  assert.equal(await p.locator('.summary strong').innerText(),String(meters));
+  assert.match(await p.locator('.summary').innerText(),/参考全程/);
+  assert.equal(await p.locator('#navRange').isVisible(),false);
+  assert.equal(await p.locator('[data-act="navArrive"],.stop.passed,.stop.nextStop').count(),0);
+  assert.equal(await p.evaluate(()=>sessionStorage.getItem('cpmap.cp33.lastfix.1')),null);
+  await p.waitForFunction(pref=>window.walkFrame?.plaza&&walkFrame.preference===pref&&!walkFrame.marker,preference);
+}
 async function route(p,from='hub',current=true){
   await button(p,'navStart').waitFor();
   await p.locator('.steps').waitFor();
@@ -132,6 +145,14 @@ async function exercise(engine,url){
     try{
       if(options.clock)await p.clock.install();
       await p.goto(url,{timeout:20000});await p.locator('#tabs').waitFor();
+      await p.evaluate(()=>{
+        const draw=CPNavUI.draw;
+        CPNavUI.draw=function(ctx,v,loc,s){
+          window.walkFrame={x:v.x,y:v.y,k:v.k,marker:CPNavUI.marker(s),preference:s.route?.preference,
+            plaza:s.from===null&&s.route?.from===MapCP.hub&&s.route?.points[0].every(n=>n===0)&&!loc.track?.p};
+          return draw.call(this,ctx,v,loc,s);
+        };
+      });
       const initial=p.url();
       await idle(p);
       await test(p,backups);
@@ -164,12 +185,12 @@ async function exercise(engine,url){
       const after=await counts(p);
       assert.equal(after.watches+after.listeners,0);
     });
-    for(const [state,reading] of [['denied',{error:1}],['weak',{accuracy:300}],['outside',{x:840}],['timeout',null]]){
+    for(const [state,reading] of [['denied',{error:1}],['unavailable',{error:2}],['weak',{accuracy:300}],['outside',{x:840}],['timeout',null]]){
       await run(state,async p=>{
         await press(p,'plan');await choose(p,'to',booth);await locating(p);
         if(reading)await reply(p,1,reading);
         if(state!=='denied')await p.clock.fastForward(9500);
-        await status(p,state);await noRoute(p);await idle(p,1);
+        await plazaRoute(p,state);await idle(p,1);
         await button(p,'originEntry').waitFor();
         await button(p,'originRetry').waitFor();
         await shot(p,state);
@@ -186,10 +207,64 @@ async function exercise(engine,url){
     }
     await run('missing',async p=>{
       await detail(p);await press(p,'dest');
-      await status(p,'missing');await noRoute(p);await idle(p);
+      await plazaRoute(p,'missing');await idle(p);
+      assert.equal(await button(p,'navStart').count(),0);
       await choose(p,'originChoose','hub','中央广场');
       await route(p,'hub',false);await idle(p);
     },{missing:true});
+    await run('plaza-preview',async p=>{
+      await detail(p);await press(p,'dest');await reply(p,1,{error:1});
+      await plazaRoute(p,'denied');
+      await press(p,'prefer','1');await plazaRoute(p,'denied',1);
+      await press(p,'originChoose');await press(p,'back');
+      await plazaRoute(p,'denied',1);await idle(p,1);
+      await press(p,'swap');
+      assert.equal(await endpoint(p,'from'),booth);
+      assert.equal(await endpoint(p,'to'),'中央广场');
+      await press(p,'swap');
+      assert.equal(await endpoint(p,'from'),'中央广场');
+      assert.equal(await p.locator('#originStatus').count(),0);
+      await idle(p,1);
+    });
+    await run('plaza-guidance',async p=>{
+      await detail(p);await press(p,'dest');await reply(p,1,{error:2});
+      await plazaRoute(p,'unavailable');
+      await press(p,'navStart');
+      await p.locator('#navState[data-signal="finding"]').waitFor();
+      await reply(p,2,{accuracy:26});
+      await p.locator('#navState[data-signal="weak"]').waitFor();
+      await plazaRoute(p,'unavailable');
+      await press(p,'prefer','1');await plazaRoute(p,'unavailable',1);
+      await reply(p,2,{x:243});
+      await p.locator('#navState[data-signal="normal"]').waitFor();
+      assert.match(await endpoint(p,'from'),/当前位置/);
+      assert.equal(await p.locator('#originStatus').count(),0);
+      const meters=await p.evaluate(id=>Math.round(MapCP.nav.route(MapCP.index.cos,MapCP.index[id],1).dist),booth);
+      assert.equal(await p.locator('.summary strong').innerText(),String(meters));
+      await press(p,'navStop');
+      await status(p,'idle');await noRoute(p);
+      assert.equal(await p.evaluate(()=>sessionStorage.getItem('cpmap.cp33.lastfix.1')),null);
+    });
+    await run('plaza-denied-again',async p=>{
+      await detail(p);await press(p,'dest');await reply(p,1,{error:1});
+      await plazaRoute(p,'denied');
+      await press(p,'navStart');await reply(p,2,{error:1});
+      await plazaRoute(p,'denied');
+      const stopped=await counts(p);
+      assert.equal(stopped.watches+stopped.listeners,0);
+      await reply(p,2,{x:243});await plazaRoute(p,'denied');
+    });
+    await run('home-plaza',async p=>{
+      await press(p,'locate');await reply(p,1,{error:3});
+      await p.locator('#toaster',{hasText:'中央广场'}).waitFor();
+      await p.waitForFunction(()=>window.walkFrame?.k>=1.8&&Math.hypot(walkFrame.x,walkFrame.y)<.01&&!walkFrame.marker);
+      assert.equal(await p.evaluate(()=>sessionStorage.getItem('cpmap.cp33.lastfix.1')),null);
+      await reply(p,1,{x:243});
+      await p.waitForFunction(()=>Math.abs(walkFrame.marker?.point[0]-243)<.01);
+      await reply(p,1,{error:2});
+      await p.waitForFunction(()=>Math.abs(walkFrame.x-243)<.01&&walkFrame.marker?.uncertain);
+      await press(p,'locate');await idle(p,1);
+    });
     await run('manual',async p=>{
       await press(p,'plan');await choose(p,'from','cos','COS 入口');
       await choose(p,'to',booth);await route(p,'cos',false);await idle(p);
@@ -246,15 +321,15 @@ async function exercise(engine,url){
       await choose(p,'to',booth);await route(p);await idle(p,2);
     });
     await run('revoke',async p=>{
-      await detail(p);await press(p,'dest');await reply(p,1);
-      await route(p);await press(p,'navStart');
+      await detail(p);await press(p,'dest');await reply(p,1,{x:243});
+      await route(p,'cos');await press(p,'navStart');
       assert.equal(await button(p,'navAnchor').count(),0);
       await reply(p,2,{error:1});
-      await status(p,'denied');await noRoute(p);
+      await plazaRoute(p,'denied');
       const stopped=await counts(p);
       assert.equal(stopped.watches+stopped.listeners,0);
       assert.equal(await p.evaluate(()=>sessionStorage.getItem('cpmap.cp33.lastfix.1')),null);
-      await reply(p,2,{x:243});await noRoute(p);
+      await reply(p,2,{x:243});await plazaRoute(p,'denied');
     });
     await run('hidden',async p=>{
       await detail(p);await press(p,'dest');await locating(p);
@@ -270,6 +345,16 @@ async function exercise(engine,url){
       await locating(p,1,'常服普票入口');await reply(p,1);await idle(p,1);
       await p.locator('.oneway',{hasText:/7\.1/}).waitFor();
       await noRoute(p,'常服普票入口');
+    });
+    await run('plaza-one-way',async p=>{
+      await press(p,'plan');await choose(p,'to','normal','常服普票入口');
+      await reply(p,1,{error:1});await status(p,'denied');await idle(p,1);
+      assert.equal(await endpoint(p,'from'),'中央广场 · 默认起点');
+      await p.locator('.oneway',{hasText:/7\.1/}).waitFor();
+      assert.equal(await p.locator('.steps,.summary,[data-act="navStart"]').count(),0);
+      await press(p,'swap');await p.locator('.steps').waitFor();
+      assert.equal(await endpoint(p,'from'),'常服普票入口');
+      assert.equal(await endpoint(p,'to'),'中央广场');
     });
     await run('wishlist',async(p,backups)=>{
       await detail(p);await press(p,'save',booth);await press(p,'back');await press(p,'back');

@@ -55,9 +55,13 @@ module.exports=async function verifyLayout(url,engine) {
     const scanOrigin=async state=>{
       const status=p.locator('#originStatus[data-state="'+state+'"]');
       await status.waitFor();
-      assert.equal(await p.locator('[data-act=from] b').innerText(),'当前位置');
+      assert.equal(await p.locator('[data-act=from] b').innerText(),state==='denied'?'中央广场 · 默认起点':'当前位置');
       assert.equal(await p.locator('[data-act=to] b').innerText(),'壹A01');
-      assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
+      if(state==='denied'){
+        await p.locator('.steps').waitFor();
+        await p.locator('[data-act=originRetry]').waitFor();
+        await p.locator('[data-act=originChoose]').waitFor();
+      }else assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
       await p.locator('[data-act=originEntry]').waitFor();
       await scan(state);
       assert(await status.isVisible(),state+' card disappeared on resize');

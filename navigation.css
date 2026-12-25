@@ -90,4 +90,8 @@
 #app.landscape .originBox{padding:6px 9px;margin:4px 2px}
 .originBox p{margin:3px 0 7px;line-height:1.5;font-size:12px}
 #app .originBox .mini{background:#fff;color:inherit;padding:6px 12px;min-height:36px;max-width:100%;overflow-wrap:anywhere}
+.originActions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#app .originActions .mini{flex:1 0 max-content;padding-inline:6px}
+#app .originActions [data-act="originRetry"]{color:#155d80}
+#app .planning .summary small:first-child{margin-right:6px}
 #app.largeText #page .originBox,#app.largeText #page .originBox p{font-size:15px}

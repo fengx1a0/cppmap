@@ -24,7 +24,7 @@ Routes start at **your current location** by default. You can also choose a star
 - **Entrance guides** cover six admission categories and include metro exits, drop-off points, parking and shuttle information.
 - **Place search** supports abbreviated booth codes, themed streets, exhibitors and amenities. The map lists 171 booths associated with stamp collecting, which you can filter by hall.
 - **Wish lists** group stops by hall and keep notes and visit progress. Friends can exchange picks and optional notes through a text code while tracking visits independently.
-- **Multi-stop routes** put your chosen stop first and arrange the rest automatically. The preview shows only the walk between saved places. Starting navigation adds directions from your current location to the first stop. You confirm each arrival without changing your visit checklist.
+- **Multi-stop routes** can cover all your saved places or a selection. Choose a first stop or let the map pick one from your location when navigation starts. Previews show only the legs between stops. A short [route code](docs/navigation.md#路线码) shares the itinerary while keeping each person’s visit history separate.
 - **Offline access** keeps search, entrance maps, routing and wish lists available in a loaded tab. Once the HTTPS page shows **本版已缓存**, it can also reopen offline while the browser retains its cache.
 
 <details>

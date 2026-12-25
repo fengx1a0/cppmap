@@ -2,6 +2,9 @@
 'use strict';
 
 const PREFIX = 'CP33.W1.', MAX_CODE = 32768, MAX_NOTE = 60, PAGE = 30;
+const ROUTE_PREFIX = 'CP33.R1.', MAX_ROUTE_PASTE = 65536;
+const incompleteRoute = '请粘贴完整的 CP33 路线码。';
+const invalidRoute = '路线码校验失败，请核对地图版本或重新复制。';
 const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
 const text = value => typeof value === 'string' ? value : '';
 const trimNote = value => Array.from(text(value).slice(0,MAX_NOTE * 2).replace(/\0/g,'�')).slice(0,MAX_NOTE).join('');
@@ -12,8 +15,8 @@ const tooLong = '分享码过长，请关闭「附上备注」或分馆分享。
 // index. A set high bit adds a byte count followed by the note in UTF-8.
 // CRC-32 covers both the transmitted text and the resolved IDs so a change
 // in the dictionary cannot silently redirect a wish to a different booth.
-function checksum(body,ids){
- const bytes = new TextEncoder().encode(PREFIX + body + '\n' + ids.join('\n'));
+function checksum(body,ids,prefix = PREFIX){
+ const bytes = new TextEncoder().encode(prefix + body + '\n' + ids.join('\n'));
  let crc = -1;
  for(const byte of bytes){
   crc ^= byte;
@@ -81,7 +84,75 @@ function dictionary(index){
   }catch(_){throw Error(invalidCode)}
   return entries;
  }
- return {encode,decode};
+
+ // R1 starts with the preference in bits 0–1 and a route kind above it.
+ // Each stop is a 16-bit index. Trips fix the first stop. Auto trips let
+ // the recipient order stops from their live location. A one-point walk
+ // also uses the recipient's location and carries only its destination.
+ const routeKinds = ['trip','walk','auto'];
+ function encodeRoute(route){
+  if(!route || typeof route !== 'object' ||
+     Object.keys(route).some(key => !['kind','ids','preference'].includes(key)))
+   throw Error('路线码只能包含路线类型、地点和偏好。');
+  const {kind,ids:stops,preference} = route;
+  const type = routeKinds.indexOf(kind);
+  if(type < 0 || !Number.isInteger(preference) || preference < 0 || preference > 3)
+   throw Error('请检查路线类型和偏好。');
+  if(!Array.isArray(stops) || !stops.length || (kind === 'walk' && stops.length > 2))
+   throw Error('请检查路线的起点和终点。');
+  if(stops.length > ids.length || new Set(stops).size !== stops.length)
+   throw Error('路线中有重复或无效的地点。');
+  let bytes = String.fromCharCode((type << 2) | preference);
+  for(const id of stops){
+   const i = positions.get(id);
+   if(!id || i == null || i > 65535 || index[id]?.id !== id ||
+      index[id].k === 'position' || index[id].k === 'external')
+    throw Error('路线码只能分享本场地图上的固定地点。');
+   bytes += String.fromCharCode(i >> 8,i & 255);
+  }
+  const body = base64url(bytes);
+  // Bind the ordered payload to the complete sorted CP33 dictionary.
+  const code = ROUTE_PREFIX + body + '.' + checksum(body,ids,ROUTE_PREFIX);
+  if(code.length > MAX_CODE) throw Error('路线码过长，请减少站点。');
+  return code;
+ }
+ function decodeRoute(value){
+  if(typeof value !== 'string') throw Error(incompleteRoute);
+  if(value.length > MAX_ROUTE_PASTE) throw Error('文字过长，请只粘贴一份路线码。');
+  // Find a single header before removing whitespace so chat text can flank
+  // a wrapped code without silently accepting a valid prefix of a longer one.
+  const headers = /C\s*P\s*\d[\d\s]*\.\s*[A-Z]\s*\d[\d\s]*\.?/g;
+  const header = headers.exec(value);
+  if(!header) throw Error(incompleteRoute);
+  if(headers.exec(value)) throw Error('请一次只粘贴一份路线码。');
+  const prefix = header[0].replace(/\s/g,'');
+  if(!prefix.endsWith('.')) throw Error(incompleteRoute);
+  if(!prefix.startsWith('CP33.')) throw Error('这份分享码不属于 CP33，请核对场次。');
+  if(prefix.startsWith('CP33.W')) throw Error('这是心愿分享码，请在心愿单中导入。');
+  if(prefix !== ROUTE_PREFIX) throw Error('暂不支持这个版本的路线码。');
+  if(header.index && /[\w+=/-]/.test(value[header.index - 1])) throw Error(incompleteRoute);
+  const tail = value.slice(header.index + header[0].length);
+  const end = tail.indexOf('.');
+  if(end < 1) throw Error(incompleteRoute);
+  const body = tail.slice(0,end).replace(/\s/g,'');
+  const sum = /^(?:\s*[a-f0-9]){8}(?![\w+=/-]|\.[\w-])/.exec(tail.slice(end + 1));
+  if(!sum || !/^[A-Za-z0-9_-]+$/.test(body)) throw Error(incompleteRoute);
+  const code = ROUTE_PREFIX + body + '.' + sum[0].replace(/\s/g,'');
+  if(code.length > MAX_CODE) throw Error('路线码过长，请检查复制的内容。');
+  try{
+   const bytes = atob(body.replace(/-/g,'+').replace(/_/g,'/'));
+   const flags = bytes.charCodeAt(0);
+   const kind = routeKinds[flags >> 2];
+   if(!kind || bytes.length % 2 !== 1) throw Error();
+   const route = {kind,ids:[],preference:flags & 3};
+   for(let i = 1; i < bytes.length; i += 2)
+    route.ids.push(ids[bytes.charCodeAt(i) * 256 + bytes.charCodeAt(i + 1)]);
+   // Re-encoding checks the route constraints, canonical base64url and CRC.
+   if(encodeRoute(route) !== code) throw Error();
+   return route;
+  }catch(_){throw Error(invalidRoute)}
+ }
+ return {encode,decode,encodeRoute,decodeRoute};
 }
 
 function create(M,s,ui){
@@ -92,6 +163,21 @@ function create(M,s,ui){
  const limit = () => PAGE * Math.max(1,s.page || 1);
  let catalog;
  const codec = () => catalog || (catalog = dictionary(M.index));
+ // Only public IDs survive a return to the wish list. This is a page-local
+ // shortcut, separate from favorites, their journal and the backup service.
+ let recentRoute=null;
+ function rememberWalk(){
+  const a=s.from,b=s.to;
+  if(!b)return;
+  recentRoute=null;
+  if(b.k==='position'||M.index[b.id]!==b)return;
+  const fixed=a&&a.k!=='position';
+  if(fixed&&(!s.route||M.index[a.id]!==a||a===b))return;
+  recentRoute={kind:'walk',ids:fixed?[a.id,b.id]:[b.id],preference:s.preference};
+ }
+ function rememberTrip(plan,auto){
+  recentRoute={kind:auto?'auto':'trip',ids:plan.order.map(p=>p.id),preference:plan.preference};
+ }
 
  function point(id){
   if(typeof id !== 'string' || !id) return null;
@@ -196,12 +282,16 @@ function create(M,s,ui){
   for(const p of scope) (p.k === 'external' ? history : s.done[p.id] === true ? past : todo).push(p);
   s.featured = todo;
   const nav = [-1].concat(halls).map(n => [String(n),hallLabel(n)]);
-  const top = '<div class="wishHead"><div><strong>逛展心愿</strong><small>已逛 ' + done + ' / ' + current.length +
-   '</small><div class="wishTrack"><i style="width:' + (current.length ? Math.round(done * 100 / current.length) : 0) + '%"></i></div></div>' +
-   (todo.length + past.length ? btn('wishShare',ico('go') + '分享','wishSend',null,h === -1 ? '分享心愿单' : '分享当前分区心愿') : '') +
+  const progress = '<small>已逛 ' + done + ' / ' + current.length +
+   '</small><span class="wishTrack"><i style="width:' + (current.length ? Math.round(done * 100 / current.length) : 0) + '%"></i></span>';
+  const start = current.length ? btn('tripOpen','<strong>规划全部'+ico('right')+'</strong>'+progress,
+   'wishPlan',null,'规划全部路线，含已逛地点，共 '+current.length+' 站') : '<div><strong>心愿单</strong>'+progress+'</div>';
+  const top = '<div class="wishHead">'+start+
+   (todo.length + past.length || recentRoute ? btn('wishShare',ico('go') + '分享','wishSend',null,
+    todo.length+past.length ? (h === -1 ? '分享心愿单' : '分享当前分区心愿') : '分享最近路线') : '') +
    btn('wishImport',ico('importWish') + '粘贴分享码','accent') + '</div>';
   let body = '';
-  if(!all.length) body = '<div class="wishEmpty">' + ico('save') + '<b>把想去的地方放在一起</b>在地点详情点星标，或粘贴朋友的分享码。<br>点「去这里」就能规划步行路线。</div>';
+  if(!all.length) body = '<div class="wishEmpty">' + ico('save') + '<b>把想去的地方放在一起</b>在地点详情点星标，再点「规划全部」。<br>也可粘贴朋友的心愿分享码或路线码。</div>';
   let remaining = limit();
   for(const [group,title] of [[todo,'待逛'],[past,'已逛'],[history,'其他场次 · 仅本机']]){
    if(remaining <= 0 || !group.length) continue;
@@ -211,8 +301,7 @@ function create(M,s,ui){
   const {local,cloud,damaged,badDevice,backupIssue} = store.status();
   // A normal write also waits briefly before syncing. Keep the rows still.
   const warn = !local || damaged || badDevice || backupIssue || cloud === 'error' || (cloud === 'pending' && navigator.onLine === false);
-  const trip = current.length ? btn('tripOpen','<span>'+ico('path')+'规划路线</span><small>多选心愿 · 自定起点'+ico('right')+'</small>','tripEntry') : '';
-  return wrap(top + trip + (halls.length > 1 ? bar(nav,'wishHall',h) : '') + (warn ? storagePanel() : '') +
+  return wrap(top + (halls.length > 1 ? bar(nav,'wishHall',h) : '') + (warn ? storagePanel() : '') +
    body + more(scope.length) + (warn ? '' : storagePanel()));
  }
 
@@ -220,6 +309,25 @@ function create(M,s,ui){
  const row = buttons => '<div class="btnrow">' + buttons + '</div>';
  const warning = message => '<div class="wishWarn" role="alert">' + esc(message) + '</div>';
  const codeAttrs = ' spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off" dir="ltr"';
+ const routeKey = () => btn('routeShare',ico('exportRoute')+'导出<span>路线</span>','mini routeKey',null,'导出路线');
+ function routePage(){
+  const trip=recentRoute.kind!=='walk',ids=recentRoute.ids;
+  const title=id=>M.nav.title(M.index[id]);
+  const auto=recentRoute.kind==='auto'||!trip&&ids.length===1;
+  const from=auto?'对方的当前位置':title(ids[0]),to=title(ids[ids.length-1]);
+  const label=trip?'心愿路线 · '+ids.length+' 站':'步行路线';
+  const stops=ids.slice(0,3).map(id=>M.index[id].code||title(id)).join('、');
+  const ends=recentRoute.kind==='auto'?stops+(ids.length>3?' 等':'')+' · 从对方的当前位置出发':
+    trip&&ids.length===1?from:from+' → '+to;
+  const preference=['默认路线','大路优先','大门优先','大路优先 · 大门优先'][recentRoute.preference];
+  let code;
+  try{code=codec().encodeRoute(recentRoute)}
+  catch(_){return head('导出路线')+wrap(warning('暂时无法生成路线码，请重新规划路线。'))}
+  return head('导出路线')+wrap('<div class="wishForm"><b>'+esc(label)+'</b><p>'+esc(ends)+' · '+preference+'</p>'+
+   '<label for="routeCode">CP33 路线码</label><textarea id="routeCode" readonly'+codeAttrs+'>'+code+'</textarea>'+
+   '<p id="routeCopyHint" role="status">在「心愿单」点「粘贴分享码」即可打开。仅分享地点顺序和偏好，不含定位、备注和已逛进度。</p></div>')+
+   row(btn('routeSelect','全选','gray')+btn('routeCopy','复制路线码','accent'));
+ }
  const conflicts = {
   removed:'这条心愿已在其他页面移除。',
   replaced:'这条心愿已被移除后重新加入。',
@@ -264,17 +372,17 @@ function create(M,s,ui){
   try{code = codec().encode(w.items,w.include)}
   catch(e){error = e.message === tooLong ? tooLong : '无法生成分享码，请更新浏览器再试。'}
   const help = w.include ? '收到分享码的人可以看到本场地点和备注。分享码不含进度和展品。' : '仅分享本场地点，不含备注、进度和展品。';
-  return head('分享心愿单') + wrap('<div class="wishForm"><b>CP33 · ' + esc(w.scope) + ' · ' + w.items.length + ' 个地点</b>' + option +
+  return head('分享心愿单',recentRoute?routeKey():'') + wrap('<div class="wishForm"><b>CP33 · ' + esc(w.scope) + ' · ' + w.items.length + ' 个地点</b>' + option +
    '<p>' + help + '</p>' +
    (code ? '<label for="wishCode">心愿分享码</label><textarea id="wishCode" readonly' + codeAttrs + '>' + code + '</textarea>' +
     '<p id="wishCopyHint" role="status">请朋友在心愿单点「粘贴分享码」，预览后确认加入。离线也可使用。</p>' : warning(error)) + '</div>') +
    (code ? row(btn('wishSelect','全选','gray') + btn('wishCopy','复制分享码','accent')) : '');
  }
  function paste(w){
-  return head('粘贴分享码') + wrap('<div class="wishForm"><label for="wishPaste">CP33 心愿分享码</label>' +
-   '<textarea id="wishPaste" maxlength="' + (MAX_CODE + 1) + '" placeholder="长按粘贴朋友发来的分享码"' + codeAttrs + '>' + esc(w.text) + '</textarea>' +
-   (w.error ? warning(w.error) : '') + '<p>先预览，再选择要加入的地点。重复地点保留你原来的备注和进度。</p></div>') +
-   row(btn('wishScan','预览心愿','accent'));
+  return head('粘贴分享码') + wrap('<div class="wishForm"><label for="wishPaste">CP33 心愿分享码或路线码</label>' +
+   '<textarea id="wishPaste" maxlength="' + (MAX_ROUTE_PASTE + 1) + '" placeholder="长按粘贴朋友发来的整段文字"' + codeAttrs + '>' + esc(w.text) + '</textarea>' +
+   (w.error ? warning(w.error) : '') + '<p>路线码直接打开路线，不改动心愿单。心愿分享码先预览，再选择要加入的地点。</p></div>') +
+   row(btn('wishScan','预览','accent'));
  }
  function preview(w){
   const fresh = w.fresh, count = fresh.filter(x => x.keep).length;
@@ -301,6 +409,7 @@ function create(M,s,ui){
   const w = s.editWish;
   if(!w) return head('心愿单');
   if(w.kind === 'note') return editNote(w);
+  if(w.kind === 'route') return routePage();
   if(w.kind === 'share') return share(w);
   return w.fresh ? preview(w) : paste(w);
  }
@@ -344,30 +453,40 @@ function create(M,s,ui){
  }
  document.addEventListener('input',updateDraft);
  document.addEventListener('compositionend',updateDraft);
- function selectCode(field){
-  let hint = '请长按分享码，选择「全选」后复制。';
+ function selectCode(field,route=false){
+  const label = route ? '路线码' : '分享码';
+  let hint = '请长按'+label+'，选择「全选」后复制。';
   try{
    field.focus();
    field.select();
    field.setSelectionRange(0,field.value.length);
-   if(field.selectionStart === 0 && field.selectionEnd === field.value.length) hint = '已全选，请长按分享码并点「复制」。';
+   if(field.selectionStart === 0 && field.selectionEnd === field.value.length) hint = '已全选，请长按'+label+'并点「复制」。';
   }catch(_){}
-  if($('wishCopyHint')) $('wishCopyHint').textContent = hint;
+  const status = $(route?'routeCopyHint':'wishCopyHint');
+  if(status) status.textContent = hint;
   const panel = field.closest('.scroller');
   if(panel) panel.scrollTop = panel.scrollHeight;
   notify(hint);
  }
- async function copyCode(field){
+ async function copyCode(field,route=false){
+  const id = route?'routeCode':'wishCode';
   try{
    await navigator.clipboard.writeText(field.value);
-   if($('wishCode') === field) notify('分享码已复制');
+   if($(id) === field) notify(route?'路线码已复制':'分享码已复制');
   }catch(_){
-   if($('wishCode') === field) selectCode(field);
+   if($(id) === field) selectCode(field,route);
   }
  }
  function scan(w){
   w.text = $('wishPaste').value;
   try{
+   if(/CP\d+\.R/.test(w.text.replace(/\s/g,''))){
+    const route=codec().decodeRoute(w.text);
+    const places=route.ids.map(id=>M.index[id]);
+    if(places.some((p,i)=>i>0&&M.nav.restricted(places[i-1],p)))
+     throw Error('路线包含逆行进入 7.1 馆的路段，请调整起点。');
+    return ui.importRoute(route,places);
+   }
    const items = codec().decode(w.text);
    const existing = new Set(s.fav);
    w.fresh = items.filter(item => !existing.has(item.id));
@@ -409,9 +528,18 @@ function create(M,s,ui){
    }
    case 'wishRetry':store.retry();render(true);return;
    case 'wishImport':open({kind:'paste',text:''});return;
+   case 'routeShare':
+    if(w?.kind==='share'&&recentRoute){w.kind='route';render()}
+    return;
+   case 'routeSelect':case 'routeCopy':{
+    const field=$('routeCode');
+    if(field)return act==='routeSelect'?selectCode(field,true):copyCode(field,true);
+    return;
+   }
    case 'wishShare':{
     const items = points().filter(p => p.k !== 'external' && inScope(p)).map(p => ({id:p.id,note:memo(p.id)}));
     if(items.length) open({kind:'share',items,scope:hallLabel(s.wishHall),include:false});
+    else if(recentRoute) open({kind:'route'});
     return;
    }
    case 'wishNote':
@@ -475,7 +603,7 @@ function create(M,s,ui){
    case 'wishMerge':merge(w);break;
   }
  }
- return {list,editor,action,save,products,point,points,label,storageNote,codec};
+ return {list,editor,action,save,products,point,points,label,storageNote,codec,rememberWalk,rememberTrip,routeKey,routePage};
 }
-window.CPWish = {create};
+window.CPWish = {create,dictionary};
 })(window);

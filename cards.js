@@ -16,6 +16,7 @@ var icons={
  seal:'<path d="M4 21h16M3.5 17v-2a3 3 0 0 1 3-3h2.2c3-2-1-4-1-6a4.3 4.3 0 0 1 8.6 0c0 2-4 4-1 6h2.2a3 3 0 0 1 3 3v2Z"/>',
  editWish:'<path d="M15 5l4 4M3 21l5-1L21 7l-4-4L4 16z"/>',
  importWish:'<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',
+ exportRoute:'<path d="M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5"/>',
  save:'<path d="m12 2.5 3 6.1 6.7 1-4.8 4.7 1.1 6.6-6-3.1-6 3.1 1.1-6.6-4.8-4.7 6.7-1Z"/>',
  swap:'<path d="M7 20V4L3 8m14-4v16l4-4"/>',go:'<path d="m3 10 18-7-7 18-3-8-8-3Z"/>',
  food:'<path d="M4 3v5q0 3 3 3t3-3V3M7 3v18m12 0V3q-5 3-5 11h5"/>',
@@ -264,6 +265,14 @@ function originPrompt(s){
   idle:['从当前位置出发','允许定位后，按你所在的位置规划路线。']
  };
  const [label,hint]=messages[state]||messages.unavailable;
+ if(s.defaultOrigin){
+  const live=s.loc?.guiding;
+  const message=live?(s.loc.waiting?'正在定位':'暂未获取准确位置') :label;
+  const actions=btn('originChoose','手选起点','mini')+btn('originEntry','普票入口','mini',null,'从常服普票入口出发')+
+   (live&&s.loc.waiting?'':btn('originRetry','重新定位','mini'));
+  return {box:'<div id="originStatus" data-state="'+esc(state)+'" class="originBox weak">'+
+   '<div role="status">'+message+'，暂以中央广场为起点。</div><div class="originActions">'+actions+'</div></div>'};
+ }
  const box='<div id="originStatus" data-state="'+esc(state)+'" class="originBox'+
    (waiting||upgrade||state==='idle'?'':' weak')+'"><div role="status"><b>'+label+'</b><p>'+hint+'</p></div>'+
    btn('originEntry','从常服普票入口出发','mini')+'</div>';
@@ -283,17 +292,19 @@ function steps(r){
 function journey(s){
  if(s.trip)return trips.page();
  const loc=s.loc||{},tracking=!!loc.guiding,arrived=!!loc.arrival;
- const a=s.from,b=s.to,r=(tracking||arrived)&&loc.track?.route||s.route;
+ const fallback=s.defaultOrigin,a=s.from||fallback,b=s.to,r=(tracking||arrived)&&loc.track?.route||s.route;
  const current=tracking&&loc.track?.p;
- const title=current?(loc.track.holding?'上次位置 · ':'当前位置 · ')+M.nav.location(...loc.track.p):a?M.nav.title(a):'当前位置';
+ const title=current?(loc.track.holding?'上次位置 · ':'当前位置 · ')+M.nav.location(...loc.track.p):
+  fallback?M.nav.title(fallback)+' · 默认起点':a?M.nav.title(a):'当前位置';
  function endpoint(key,p,txt){return btn(key,'<i></i><span>'+txt+'</span><b>'+esc(key==='from'?title:p?M.nav.title(p):'选择地点或搜摊号')+'</b>','spot')}
  var pair='<div class="pair"><div>'+endpoint('from',a,'起')+endpoint('to',b,'终')+'</div>'+btn('swap',ico('swap'),'quiet',null,'互换起终点')+'</div>';
  const expanded=s.systemOpen??!loc.mobile;
  const controls=arrived?'<span class="small">已结束导航</span>':
-   (tracking?'<span id="navState" role="status"></span>':'')+window.CPNavUI.systemButton(loc,expanded,ico);
+   (tracking?'<span id="navState" role="status" data-signal="'+esc(loc.signal)+'">'+window.CPNavUI.signalName(loc)+'</span>':'')+window.CPNavUI.systemButton(loc,expanded,ico);
  const top=head(tracking?'正在导航':'步行路线',controls);
  const content=body=>top+wrap((arrived?'':window.CPNavUI.systemPicker(loc,expanded))+body);
- var start=pair+preferences(s)+accessLink(a&&a.k==='entry'?a.id:null);
+ const prompt=fallback?originPrompt(s).box:'';
+ var start=pair+prompt+preferences(s)+accessLink(a&&a.k==='entry'?a.id:null);
  if(!a&&b){
   const prompt=originPrompt(s);
   return content(pair+prompt.box+preferences(s)+accessLink())+prompt.footer;
@@ -310,13 +321,18 @@ function journey(s){
  if(r.preference&1&&r.narrow)notices.push('约 '+r.narrow+' 米较窄');
  var detail=(r.exitsSeven?'7.1 馆仅从广场侧 01 门出馆。':'')+(notices.length?notices.join('，')+'，请留意分流。':'门禁、客流以现场为准。');
  const remain=arrived?0:Math.round(r.dist);
- const force=tracking?btn('navForce',ico('refresh')+'强制校准','mini navForce'):'';
- var sm='<div class="summary">'+(tracking?'<small>剩余</small>':'')+'<strong>'+remain+'</strong><small>米</small><span>'+(arrived?'已到达附近':'约 '+r.minutes+' 分钟')+'</span>'+force+'</div>';
+ const force=tracking&&!fallback?btn('navForce',ico('refresh')+'强制校准','mini navForce'):'';
+ const prefix=fallback?'<small>参考全程</small>':tracking?'<small>剩余</small>':'';
+ var sm='<div class="summary">'+prefix+'<strong>'+remain+'</strong><small>米</small><span>'+(arrived?'已到达附近':'约 '+r.minutes+' 分钟')+'</span>'+force+'</div>';
  var list=steps(r)+intro('点步骤可看地图位置。按每分钟 66 米估算，不含排队时间。');
- const footer=window.CPNavUI.footer(s,btn,ico);
+ const footer=fallback&&loc.geoMissing?btn('overview','全程','accent'):window.CPNavUI.footer(s,btn,ico);
  const notice='<p class="routeNotice'+(notices.length?' warn':'')+'">'+esc(detail)+'</p>';
  let body=start+sm+notice+list;
- if(tracking){
+ if(fallback){
+  const consent=loc.mobile&&!tracking&&loc.canGuide&&!loc.geoMissing?
+   '<p class="navConsent">开始导航会使用定位和运动数据。获取准确位置后，路线会从实际位置重新规划。</p>':'';
+  body=pair+sm+prompt+preferences(s)+notice+consent+list+accessLink();
+ }else if(tracking){
   const next='<div class="navNextLine"><div id="navNext"></div>'+
    '<div id="navCaution" role="status" hidden>'+ico('info')+'定位不稳，请留意路标</div>'+
    btn('navArrive','确认到达','mini')+'</div>';
@@ -349,7 +365,8 @@ function about(s){
  '<strong>逛展地图 · AisleMap</strong><p class="mapCredit">原版应用「小多web」由多不会（duobuhui）制作。本版由 fengx1a0 改编维护。</p>'+
  '<p class="mapCredit">场馆坐标参考 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>'+
  '<strong>离线使用</strong><p>地图、搜索、入场图和步行路线已经加载。请在入场前打开并保留页面。</p><p id="offlineState">'+esc(M.offlineText)+'</p>'+
- '<strong>心愿单</strong><p>点星标收藏地点，在心愿单里写备注、标记已逛，或复制分享码发给朋友。点「规划路线」可多选地点并指定起点，开始导航后才会从当前位置接入。收到后选择「粘贴分享码」导入。</p><p>'+esc(wishes.storageNote())+'。</p></div>')
+ '<strong>心愿单</strong><p>点星标收藏地点，写备注或标记已逛。点「分享」生成心愿分享码，收到后用「粘贴分享码」导入。</p><p>'+esc(wishes.storageNote())+'。</p>'+
+ '<strong>心愿路线</strong><p>点心愿单中的「规划全部」即可查看所有站点，含已逛地点。点「调整地点」可多选、改起点。预览时可导出路线码。普通步行路线可从心愿单的「分享」导出。收到后在心愿单点「粘贴分享码」。路线码不含定位和备注，导入不会改动心愿单。</p></div>')
 }
 function page(s){
  s.featured=null;

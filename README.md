@@ -24,7 +24,7 @@ AisleMap 是为 COMICUP 33 制作的非官方手机地图。它在浏览器里�
 - **入场指引**覆盖常服普票、COS、VIP 等六类身份，提供地铁出站、下车点、停车与接驳信息。
 - **地点搜索**支持摊号简写、街道、展商和服务设施检索。171 个集章相关摊号可按馆筛选。
 - **心愿单**按馆整理想逛的地点，可添加备注、标记已逛。朋友之间可用文字分享码导入地点，按需附上备注，各自保留已逛进度。
-- **心愿路线**支持任选多个收藏地点。选好第一站，地图自动安排后续顺序。预览只显示站间路线，开始导航后才从当前位置接到第一站。每站由你确认，保留原来的已逛进度。
+- **心愿路线**可以一次规划全部收藏，也能自选地点。默认按当前位置安排首站，也可以指定先去哪一站。预览只显示站间路线，开始导航才接入当前位置。用一段[路线码](docs/navigation.md#路线码)就能和朋友分享行程，各自保留已逛进度。
 - 地图加载完成后可**离线查摊、看入场图、算路线和编辑心愿单**。HTTPS 版显示「本版已缓存」后，只要浏览器保留缓存，断网也能重新打开。
 
 <details>
@@ -32,7 +32,7 @@ AisleMap 是为 COMICUP 33 制作的非官方手机地图。它在浏览器里�
 
 <p align="center">
   <a href="docs/screenshots/access.png"><img width="32%" src="docs/screenshots/access.png" alt="按票种和出发点切换的入场示意图"></a>
-  <a href="docs/screenshots/wishlist.png"><img width="32%" src="docs/screenshots/wishlist.png" alt="按馆筛选的心愿单、个人备注、已逛进度和分享入口"></a>
+  <a href="docs/screenshots/wishlist.png"><img width="32%" src="docs/screenshots/wishlist.png" alt="心愿单里的规划全部、分享和粘贴分享码入口"></a>
   <a href="docs/screenshots/route.png"><img width="32%" src="docs/screenshots/route.png" alt="心愿路线预览，地图标出跨馆顺序，卡片列出各站距离和预计总用时"></a>
 </p>
 

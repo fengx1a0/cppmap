@@ -70,9 +70,13 @@ async function run(engine,url) {
     await act(action,id);
     const state=await p.evaluate(()=>isSecureContext?'denied':'upgrade');
     await visible('#originStatus[data-state="'+state+'"]');
-    assert.equal(await p.locator('[data-act=from] b').innerText(),'当前位置');
+    assert.equal(await p.locator('[data-act=from] b').innerText(),state==='denied'?'中央广场 · 默认起点':'当前位置');
     assert.equal(await p.locator('[data-act=to] b').innerText(),id);
-    assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
+    if(state==='denied'){
+      await visible('.steps');
+      const meters=await p.evaluate(key=>Math.round(MapCP.nav.route(MapCP.hub,MapCP.index[key]).dist),id);
+      assert.equal(await p.locator('.summary strong').innerText(),String(meters));
+    }else assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
     assert.equal(await p.evaluate(()=>window.locationRequests>0),state==='denied');
     await act('originEntry');await visible('.steps');
     assert.equal(await p.locator('[data-act=from] b').innerText(),'常服普票入口');

@@ -97,6 +97,16 @@ async function exercise(browser,engine,url){
   const [first,second,last]=order;
   let stage='open';
 
+  async function selection(stops,origin=null){
+    assert.equal(await button('tripHere').getAttribute('aria-pressed'),String(!origin));
+    const checked=await button('tripToggle').evaluateAll(els=>els
+      .filter(el=>el.getAttribute('aria-checked')==='true').map(el=>el.dataset.id));
+    assert.deepEqual(checked.sort(),[...stops].sort());
+    const choices=await button('tripFirst').evaluateAll(els=>els.map(el=>[el.dataset.id,el.innerText.trim()]));
+    assert.equal(choices.length,order.length+1);
+    for(const [id,text] of choices)if(id!==origin)assert.equal(text,'设起点');
+    if(origin)assert.match(await button('tripFirst',origin).getAttribute('aria-label'),/当前起点/);
+  }
   async function preview(stops,preference=0){
     await button('navStart').waitFor();
     const f=await frame();
@@ -116,17 +126,19 @@ async function exercise(browser,engine,url){
     assert.equal(await p.locator('#page .summary strong').innerText(),String(Math.round(f.plan.dist)));
     return f.plan;
   }
-  async function start(){
-    await tap('navStart');
+  async function start(action='navStart',automatic=false){
+    await tap(action);
+    await p.locator('.tripFallback').waitFor({state:'hidden'});
     await p.locator('.tripWaiting').waitFor();
     assert.equal((await counts()).watches,1);
     const f=await frame();
     assert.equal(f.mode,'guide');
     assert(!f.live&&!f.marker,'reused an earlier position while waiting');
-    assert.equal(await p.locator('.tripTarget b').innerText(),first);
+    if(automatic)assert.equal(await p.locator('.tripTarget').count(),0);
+    else assert.equal(await p.locator('.tripTarget b').innerText(),first);
   }
-  async function approach(){
-    await start();
+  async function approach(action){
+    await start(action);
     await p.evaluate(()=>walk.fix('hub'));
     await p.locator('#navState[data-signal="normal"]').waitFor();
     const f=await frame();
@@ -171,8 +183,22 @@ async function exercise(browser,engine,url){
     await p.evaluate(observe);
     await ctx.setOffline(true);
     assert.equal(await p.evaluate(()=>navigator.onLine),false);
-    stage='selection';
+    // Even when the visible list is filtered, plan every saved venue stop,
+    // including the one already visited. Editing is a separate action.
+    stage='all';
+    await tap('wishHall','1');
+    assert.deepEqual((await ids('wishDone')).sort(),[second,last]);
     await tap('tripOpen');
+    await button('tripEdit').waitFor();
+    const all=await ids('tripSpot');
+    assert.deepEqual([...all].sort(),[...order,other].sort());
+    await preview(all);
+    await shot('all');
+    stage='selection';
+    await tap('tripEdit');
+    await tap('tripHall','-1');
+    await selection(all);
+    await tap('tripClear');
     assert(await button('tripPlan').isDisabled());
     await tap('tripHall','1');
     assert.deepEqual((await ids('tripToggle')).sort(),[second,last]);
@@ -180,13 +206,22 @@ async function exercise(browser,engine,url){
     await tap('tripHall','2');
     await tap('tripToggle',first);
     await tap('tripHall','-1');
-    assert.equal(await button('tripToggle',other).getAttribute('aria-checked'),'false');
+    // Both ways back to the current position must preserve the selected set.
+    await selection(order);
+    await tap('tripFirst',last);
+    await selection(order,last);
+    await tap('tripFirst',last);
+    await selection(order);
+    await tap('tripFirst',second);
+    await selection(order,second);
+    await tap('tripHere');
+    await selection(order);
+    await shot('automatic-selection');
     await tap('tripFirst',last);
     await tap('tripPlan');
     await preview([last,second,first]);
-    await tap('back');
-    for(const id of order)assert.equal(await button('tripToggle',id).getAttribute('aria-checked'),'true');
-    assert.match(await button('tripFirst',last).getAttribute('aria-label'),/当前起点/);
+    await tap('tripEdit');
+    await selection(order,last);
     await tap('tripFirst',first);
     await shot('selection');
     stage='preview';
@@ -200,11 +235,18 @@ async function exercise(browser,engine,url){
     stage='denied';
     await start();
     await p.evaluate(()=>walk.deny());
-    await p.locator('.tripWarning',{hasText:'未获定位权限'}).waitFor();
-    assert.deepEqual(await preview(order,1),plan);
+    await p.locator('.tripFallback',{hasText:'中央广场'}).waitFor();
+    const reference=await frame();
+    assert.deepEqual(reference.plan,plan);
+    assert.equal(reference.index,0);
+    assert(!reference.live&&!reference.marker,'central plaza shown as a real fix');
+    assert.equal((await counts()).watches,0);
+    assert.equal(await p.locator('.tripTarget b').innerText(),first);
+    assert.equal(await button('navArrive').isVisible(),false);
+    await button('navStop').waitFor();
     await shot('denied');
     stage='approach';
-    await approach();
+    await approach('tripRetry');
     await shot('approach');
     stage='stop-midway';
     await confirmStop(0,plan);
@@ -232,6 +274,8 @@ async function exercise(browser,engine,url){
     assert.match(await p.locator('.wishHead').innerText(),/已逛 1 \/ 4/);
     stage='single-stop';
     await tap('tripOpen');
+    await tap('tripEdit');
+    await tap('tripClear');
     await tap('tripFirst',last);
     await tap('tripPlan');
     await button('navStart').waitFor();
@@ -250,6 +294,74 @@ async function exercise(browser,engine,url){
     await p.locator('.navArrived',{hasText:'已完成 1 站'}).waitFor();
     await tap('tripFinish');
     await button('tripOpen').waitFor();
+    stage='automatic-start';
+    await tap('tripOpen');
+    await tap('tripEdit');
+    await tap('tripHall','-1');
+    await tap('tripClear');
+    await tap('tripToggle',first);
+    await tap('tripToggle',second);
+    await selection([first,second]);
+    await tap('tripPlan');
+    await button('navStart').waitFor();
+    const pair=await ids('tripSpot');
+    assert.deepEqual([...pair].sort(),[first,second].sort());
+    await preview(pair,1);
+    assert(await p.evaluate(([a,b])=>{
+      const meters=(from,to)=>MapCP.nav.route(from,to,1).dist;
+      return meters('hub',a)+meters(a,b)<=meters('hub',b)+meters(b,a);
+    },pair),'preview should minimize the walk from the central plaza');
+    // The first precise reading lands at the other hall's booth. Wait for
+    // both the asynchronous plan and the live route to use that booth.
+    const [later,here]=pair;
+    await start('navStart',true);
+    await p.evaluate(id=>walk.fix(id),here);
+    await p.waitForFunction(id=>walk.frame?.plan?.order[0]===id&&walk.frame?.live?.to===id,here);
+    await button('navArrive').waitFor();
+    const moved=await frame();
+    assert.equal(moved.index,0);
+    assert.deepEqual(moved.plan.order,[here,later]);
+    assert.equal(moved.plan.preference,1);
+    assert.equal(moved.live.from,'position');
+    assert(moved.live.dist<.01);
+    assert.equal(await p.locator('.tripTarget b').innerText(),here);
+    assert.deepEqual(await ids('tripSpot'),[later]);
+    await shot('automatic-start');
+    await tap('navArrive');
+    await p.waitForFunction(id=>walk.frame?.live?.to===id,later);
+    const next=await frame();
+    assert.equal(next.index,1);
+    assert.deepEqual(next.plan,moved.plan);
+    assert.deepEqual([next.live.from,next.live.to,next.live.dist],moved.plan.legs[0]);
+    await tap('navStop');
+    await button('tripEdit').waitFor();
+    assert.equal((await counts()).watches,0);
+    // Safari can suspend the page between the first fix and a completed
+    // multi-stop calculation. A resumed watch must see a real guidance card.
+    stage='resume-while-ordering';
+    await start('navStart',true);
+    await p.evaluate(async id=>{
+      const plan=CPTripPlanner.plan;
+      let ready;
+      const finished=new Promise(resolve=>{ready=resolve});
+      CPTripPlanner.plan=async(...args)=>{
+        const result=await plan(...args);
+        CPTripPlanner.plan=plan;
+        setTimeout(ready,0);
+        return result;
+      };
+      walk.fix(id);
+      window.dispatchEvent(new Event('pagehide'));
+      await finished;
+      window.dispatchEvent(new Event('pageshow'));
+    },here);
+    await button('navForce').waitFor();
+    assert.equal((await counts()).watches,1);
+    await p.evaluate(id=>walk.fix(id),here);
+    await p.locator('#navState[data-signal="normal"]').waitFor();
+    assert.equal((await frame()).live.to,here);
+    await tap('navStop');
+    await button('tripEdit').waitFor();
     assert.equal((await counts()).watches,0);
     assert.deepEqual(await store(),initial,'trip changed saved wishes or persisted another record');
     assert.deepEqual(errors,[]);

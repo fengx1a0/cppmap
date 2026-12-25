@@ -115,7 +115,13 @@ const v=new M.MapView(0,0,.98,0);
 let loaded=false,frame=0,tween=null,labels=[],history=[],wantFit=true,dragging=false,normalDpr=1,tt=0;
 let markerFrame=false,patch=null;
 let bounds={top:0,bottom:0,left:0,right:0};
-const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:null,to:null,route:null,originStatus:'',preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null)};
+const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:null,to:null,route:null,originStatus:'',preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null),
+ // The plaza is a reference for a failed lookup only. Keep the actual
+ // origin empty so a retry, a new destination or a live fix can replace it.
+ get defaultOrigin(){
+  return !this.trip&&!this.from&&this.to&&['denied','outside','weak','timeout','missing','unavailable'].includes(this.originStatus)?M.hub:null;
+ }
+};
 function notify(msg,calibration=false){
  $('toaster').classList.toggle('calibration',calibration===true);
  clearTimeout(tt);$('toaster').textContent=msg;$('toaster').hidden=false;
@@ -128,7 +134,18 @@ function onChange({data}){
  if((s.mode==='home'&&s.tab==='save')||(data&&s.mode==='detail')||s.mode==='about')render(true);
 }
 const store=window.CPRecords.create(M,s,{notify,onChange});
-const wishes=ui.createWishes(s,{notify,push,resetPage,render,back,overview,goTo,store});
+const wishes=ui.createWishes(s,{notify,push,resetPage,render,back,overview,goTo,store,
+ importRoute(route,places){
+  // Return to the existing wish list before opening the preview. Neither
+  // kind of code grants sensor permission or changes the recipient's wishes.
+  back();
+  s.preference=route.preference;
+  if(route.kind!=='walk'){trips.open(places,route.kind==='auto');return}
+  push();
+  s.from=places.length===2?places[0]:null;
+  s.to=places[places.length-1];
+  plan();
+ }});
 
 // GPS and motion are opt-in. Never put their transient origin in history,
 // the search index or the record store.
@@ -141,9 +158,9 @@ const trips=ui.createTrip(s,{locating,notify,push,resetPage,render,back,overview
   setView(point.at[0],point.at[1],clamp(v.vw/30,5,18),0,true);
  }});
 const north=window.CPGeo.bearing(0)*pi/180;
-let followed=false;
+let followed=false,plazaShown=false;
 const position=p=>p?.k==='position';
-function activeRoute(){return loc.guiding&&loc.track?.route||s.route}
+function activeRoute(){return loc.guiding&&(loc.track?.route||s.trip?.fallback?.route)||s.route}
 function centerMarker(animate,forceZoom){
  const t=loc.track;
  if(!t?.p||!loc.on||!loc.follow||dragging)return;
@@ -152,11 +169,17 @@ function centerMarker(animate,forceZoom){
  setView(t.p[0],t.p[1],k,v.r,animate);
  followed=true;
 }
+function centerPlaza(reason){
+ plazaShown=true;
+ focus(M.hub,true);
+ const why={denied:'未获定位权限',missing:'浏览器未提供定位',outside:'当前位置在场馆外',weak:'定位精度不足'};
+ notify((why[reason]||'暂时无法定位')+'，地图已居中到中央广场。');
+}
 function locationControls(){
  const key=$('locate'),out=$('locateReadout'),label=$('locationText'),direction=$('navCompass');
  const active=loc.on&&!loc.guiding;
  const folded=s.fold||panel.classList.contains('gripOnly');
- key.hidden=!loc.mobile||!loc.secure||loc.geoMissing||loc.guiding||loc.arrival||s.mode!=='home'||(s.open&&!active);
+ key.hidden=!loc.mobile||!loc.secure||loc.guiding||loc.arrival||s.mode!=='home'||(s.open&&!active);
  key.classList.toggle('finding',active);
  key.setAttribute('aria-pressed',String(active));
  key.setAttribute('aria-label',active?'停止定位':'定位到我的位置');
@@ -194,6 +217,21 @@ function locationUpdate(change){
   }
   if(trips.update(change))return;
  }
+ if(s.defaultOrigin&&loc.guiding){
+  if(loc.denied||loc.geoMissing||['restricted','unroutable'].includes(t?.reason)){
+   plan({status:loc.denied?'denied':loc.geoMissing?'missing':'unavailable'});
+   return;
+  }
+  if(!t?.route){
+   if(change==='begin'){followed=false;s.sheetHeight=0;$('toaster').hidden=true}
+   if(change!=='heading')render(change!=='begin');
+   return;
+  }
+  // The destination-only lookup produced its first reliable live route.
+  // Preferences may have changed while the phone was finding a signal.
+  s.from=t.route.from;s.route=t.route;s.originStatus='';
+  if(t.route.preference!==s.preference){adjustRoute();return}
+ }
  // Revoking permission must also discard any plan computed from that fix.
  if((change==='stop'||(loc.guiding&&loc.denied))&&s.mode==='plan'&&(position(s.from)||position(s.to))){
   if(loc.guiding)locating.stop({quiet:true,forget:true});
@@ -205,8 +243,7 @@ function locationUpdate(change){
  }
  if(change==='denied'||change==='missing'){
   locationControls();
-  notify(change==='missing'?'当前浏览器不支持定位，请用系统浏览器打开。':
-    loc.android?'未获定位权限，请检查手机定位、浏览器权限和网站设置。':'未获定位权限。可在 Safari 网站设置里允许定位。');
+  if(s.mode==='home')centerPlaza(change);
   invalidate();return;
  }
  if(change==='stop'||change==='arrive'){
@@ -218,12 +255,14 @@ function locationUpdate(change){
   return;
  }
  if(change==='begin'){
-  followed=false;s.sheetHeight=0;
+  followed=plazaShown=false;s.sheetHeight=0;
   $('toaster').hidden=true;
   if(loc.guiding)render();
  }else if(change==='route'&&loc.guiding)render(!s.trip);
  if(change!=='heading'){
   locationControls();
+  if(s.mode==='home'&&loc.on&&loc.follow&&!loc.waiting&&!t?.p&&!followed&&!plazaShown&&!dragging)
+   centerPlaza(t?.reason);
   if(loc.guiding&&t){
    const before=panel.offsetHeight;
    navUi.update(s);
@@ -260,7 +299,9 @@ function startGuidance(){
  if(!loc.canGuide||s.mode!=='plan'||!s.route)return;
  if(loc.upgrade){upgradeRoute();return}
  s.systemOpen=false;
- locating.begin(s.route);
+ // Never seed motion tracking with the fallback route or a cached point.
+ if(s.defaultOrigin)locating.begin(null,{place:s.to,preference:s.preference,ordinary:true});
+ else locating.begin(s.route);
 }
 function restorePlanLink(){
  if(trips.restoreLink())return;
@@ -291,11 +332,12 @@ function changeSystem(id){
 function adjustRoute(){
  if(s.trip){trips.refresh();return}
  // Preference toggles during a pending lookup must not restart permissions.
- if(!s.from){render(true);return}
+ if(s.defaultOrigin){showPlan();return}
+ if(!s.from){wishes.rememberWalk();render(true);return}
  if(!loc.guiding){plan();return}
  const route=M.nav.route(s.from,s.to,s.preference);
  if(!route){locating.stop({quiet:true});plan();return}
- s.route=route;locating.replan(route);
+ s.route=route;wishes.rememberWalk();locating.replan(route);
 }
 
 function sheetLimit(h){
@@ -513,7 +555,7 @@ function frameRoute(anim){
  if(s.trip?.plan){
   const {plan,index}=s.trip;
   let points=plan.points;
-  if(loc.guiding && loc.track?.route){
+  if(loc.guiding && (loc.track?.route||s.trip.fallback?.route)){
    points=route.points.slice();
    for(const leg of plan.legs.slice(index))for(const p of leg.points)points.push(p);
   }
@@ -644,7 +686,7 @@ function back(){
  resetPage(p.mode);
  ['mode','sel','tab','choosing','query','open','sheetHeight','page','from','to','route','originStatus','filter','sealHall','searchHall','searchKind'].forEach(function(k){s[k]=p[k]});
  if(s.mode==='plan'&&!s.from&&s.to&&!s.originStatus)s.originStatus='idle';
- if(s.route&&(s.route.preference!==s.preference||s.route.closed!==K.westFlow.closed()))s.route=M.nav.route(s.from,s.to,s.preference);
+ if(s.defaultOrigin||s.route&&(s.route.preference!==s.preference||s.route.closed!==K.westFlow.closed()))s.route=walkingRoute();
  render();
  var sc=page.querySelector('.scroller');if(sc)sc.scrollTop=p.scroll;
  if(p.fit)overview(true);
@@ -685,8 +727,13 @@ function useCurrent(){
  s.from=null;
  plan({locate:true,refresh:true});
 }
+function walkingRoute(){
+ const from=s.from||s.defaultOrigin;
+ return from&&s.to?M.nav.route(from,s.to,s.preference):null;
+}
 function showPlan(){
- s.route=s.from&&s.to?M.nav.route(s.from,s.to,s.preference):null;
+ s.route=walkingRoute();
+ wishes.rememberWalk();
  render();
  if(s.route)frameRoute(true);
  else if(s.to)focus(s.to,true);
@@ -708,9 +755,9 @@ function plan({locate=false,refresh=false,status='idle'}={}){
 }
 function swapEndpoints(){
  if(!s.to){notify('先选一个终点。');return}
- if(!s.from){notify('请等定位完成，或先手选起点。');return}
+ const [a,b]=[s.from||s.defaultOrigin,s.to];
+ if(!a){notify('请等定位完成，或先手选起点。');return}
  // The return leg ends at a fixed marker, never at a moving destination.
- const [a,b]=[s.from,s.to];
  s.from=position(b)?null:b;
  s.to=position(a)?{...a,name:'原定位点 · '+M.nav.location(...a.at)}:a;
  plan({locate:!s.from});
@@ -875,6 +922,8 @@ window.addEventListener('keydown',function(e){
 
 
 function onClick(act,id){
+ if(act==='routeShare'&&s.trip){trips.action('tripShare');return}
+ if(act==='routeShare'||act==='routeSelect'||act==='routeCopy'){wishes.action(act,id);return}
  if(act.startsWith('trip')){trips.action(act,id);return}
  if(act.startsWith('wish')){wishes.action(act,id);return}
  if(act.startsWith('access')){accessAction(act,id);return}
@@ -891,7 +940,7 @@ function onClick(act,id){
  case 'home':home(true);break;
  case 'locate':
   if(loc.on)locating.stop({forget:true});
-  else locating.begin(null);
+  else if(!locating.begin(null)&&loc.geoMissing)centerPlaza('missing');
   break;
  case 'navReadout':
   if(loc.guiding){s.sheetHeight=0;s.fold=false;layout();invalidate()}
@@ -908,6 +957,7 @@ function onClick(act,id){
  case 'navCenter':
   loc.follow=true;
   if(loc.track?.p)centerMarker(true,true);
+  else if(s.defaultOrigin)locating.retry();
   else notify('暂无位置');
   break;
  case 'navForce':
@@ -943,7 +993,10 @@ function onClick(act,id){
  case 'more':s.page++;render(true);break;
  case 'plan':goTo(null);break;
  case 'dest':if(p)goTo(p);break;
- case 'originHere':case 'originRetry':useCurrent();break;
+ case 'originHere':case 'originRetry':
+  if(s.defaultOrigin&&loc.guiding)locating.retry();
+  else useCurrent();
+  break;
  case 'originUpgrade':upgradeRoute();break;
  case 'originEntry':if(s.mode==='plan'&&!s.from){s.from=M.entry;plan()}break;
  case 'originChoose':query('from','',true);break;

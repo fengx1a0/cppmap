@@ -18,6 +18,10 @@ N.init();
 const pick = (...ids) => ids.map(id => M.index[id]);
 const withRoute = route => ({ ...M, nav: { ...N, route } });
 const ids = points => points.map(p => p.id);
+function position(id) {
+  const { at, h } = M.index[id], p = at.slice(0, 2);
+  return { k: 'position', name: '当前位置', at: p, p, h };
+}
 
 function checkTrip(r, places, start, preference = 0) {
   assert.equal(r.order.length, places.length);
@@ -67,11 +71,51 @@ function checkTrip(r, places, start, preference = 0) {
 
 test('单站只取摊位的通行落点，不调用寻路或插入其他起点', async () => {
   const places = pick('壹A01');
-  const trip = await plan(withRoute(() => assert.fail('单站无需寻路')), places, '壹A01');
+  const map = withRoute(() => assert.fail('单站无需寻路'));
+  const trip = await plan(map, places, '壹A01');
+  assert.deepEqual(await plan(map, places, null, 0, { origin: position('hub') }), trip);
   checkTrip(trip, places, '壹A01');
   assert.equal(trip.dist, 0);
   assert.equal(trip.minutes, 0);
   assert.notDeepEqual(trip.points[0], places[0].p.slice(0, 2));
+});
+
+test('同一清单按当前位置自动选择首站，预览与固定该顺序重算的站间路线完全相同', async () => {
+  const places = Object.freeze(pick('壹C08', '壹B11', '壹A01', '壹C05'));
+  for (const [here, first] of [['壹A03', '壹A01'], ['壹C09', '壹C08'], ['壹B01', '壹B11']]) {
+    const origin = position(here);
+    const trip = await plan(M, places, null, 0, { origin });
+    checkTrip(trip, places, first);
+    assert.deepEqual(trip, await plan(M, trip.order, first, 0, { ordered: true }));
+    assert.ok(!trip.points.some(p => M.distance(p, origin.at) === 0));
+  }
+  const manual = await plan(M, places, '壹A01', 0, { origin: position('壹C09') });
+  assert.deepEqual(manual, await plan(M, places, '壹A01'));
+  await assert.rejects(plan(M, places, null, 0, { ordered: true }), { code: 'invalid' });
+});
+
+test('七站自动顺序与全部 5040 种行程中按偏好从当前位置出发的最短步行距离一致', async () => {
+  const places = pick('壹C08', '壹B11', '壹A01', '壹C05', '壹C34', '壹E21', '壹F13');
+  const origin = position('壹E01'), preference = N.WIDE | N.MAIN;
+  const costs = new Map([origin, ...places].map(from => [from, new Map(places.filter(to => to !== from)
+    .map(to => [to, N.route(from, to, preference).dist]))]));
+  function best(from, rest) {
+    if (!rest.length) return 0;
+    return Math.min(...rest.map(to => costs.get(from).get(to) + best(to, rest.filter(p => p !== to))));
+  }
+  let calls = 0;
+  const map = withRoute((a, b, pref) => {
+    calls++;
+    assert.equal(pref, preference);
+    assert.notEqual(b, origin);
+    return N.route(a, b, pref);
+  });
+  const trip = await plan(map, places, null, preference, { origin });
+  checkTrip(trip, places, '壹F13', preference);
+  assert.ok(calls <= places.length ** 2);
+  const approach = costs.get(origin).get(trip.from);
+  assert.ok(approach > Math.min(...costs.get(origin).values()));
+  assert.ok(Math.abs(approach + trip.dist - best(origin, places)) < 1e-8);
 });
 
 test('小清单固定首站，摊排之间按实际步行长度择序，保留有方向的路线', async () => {
@@ -114,6 +158,25 @@ test('7.1 馆同位置的不同收藏都保留，先走完馆内再经 01 门出
   await assert.rejects(plan(M, pick('normal', 'hub', 'h7'), 'normal', 0, { ordered: true }), { code: 'restricted' });
 });
 
+test('馆外自动规划保留 7.1 馆内各站且不逆行，从馆内出发的接入信息不进入预览', async () => {
+  const places = pick('hub', 'h7', 'normal', 'WC-7.1-0-1');
+  const origin = position('壹A01');
+  const map = withRoute((a, b, pref) => {
+    assert.notEqual(a, origin);
+    assert.ok(!N.restricted(a, b));
+    return N.route(a, b, pref);
+  });
+  const trip = await plan(map, places, null, 0, { origin });
+  checkTrip(trip, places, 'h7');
+  assert.deepEqual(ids(trip.order), ['h7', 'normal', 'WC-7.1-0-1', 'hub']);
+  assert.equal(trip.legs[0].dist, 0);
+  assert.equal(trip.exitsSeven, true);
+  const outside = pick('court0', 'hub');
+  const preview = await plan(M, outside, null, 0, { origin: position('normal') });
+  assert.equal(preview.exitsSeven, false);
+  assert.deepEqual(preview, await plan(M, preview.order, preview.from.id, 0, { ordered: true }));
+});
+
 test('规划途中遇到西步道分流或午夜恢复，所有路段按新规则重算', async () => {
   const places = pick('D-L115', 'court1', 'hub');
   try {
@@ -131,6 +194,28 @@ test('规划途中遇到西步道分流或午夜恢复，所有路段按新规�
       assert.equal(trip.closed, time === '15:00:00');
       assert.ok(trip.westSide && !trip.westGate);
     }
+  } finally {
+    now = clock('11:00:00');
+  }
+});
+
+test('首站比较期间遇到西步道分流，自动排序也按新规则重新比较接入距离', async () => {
+  const places = pick('court1', 'hub'), origin = position('D-L115');
+  const approaches = [];
+  const map = withRoute((a, b, pref) => {
+    const leg = N.route(a, b, pref);
+    if (a === origin) {
+      approaches.push(leg.closed);
+      now = clock('15:00:00');
+    }
+    return leg;
+  });
+  try {
+    now = clock('14:59:59');
+    const trip = await plan(map, places, null, 0, { origin });
+    assert.equal(approaches[0], false);
+    assert.equal(approaches[1], true);
+    assert.deepEqual(trip, await plan(M, places, null, 0, { origin }));
   } finally {
     now = clock('11:00:00');
   }
@@ -155,6 +240,26 @@ test('不可达时尝试其他站序，无法走完全程时拒绝结果', async
   await assert.rejects(plan(isolated, places, '壹A01'), { code: 'unreachable' });
 });
 
+test('自动规划优先可接入的首站，接入全部失败时仍提供合法站间预览', async () => {
+  const places = pick('壹A02', '壹A01', '壹A03'), origin = position('壹A04');
+  const one = withRoute((a, b) => a === origin && b !== places[1] ? null : N.route(a, b));
+  checkTrip(await plan(one, places, null, 0, { origin }), places, '壹A01');
+  const none = withRoute((a, b) => a === origin ? null : N.route(a, b));
+  const trip = await plan(none, places, null, 0, { origin });
+  checkTrip(trip, places, trip.from.id);
+  assert.ok(Math.abs(trip.dist - 2) < 1e-8);
+  await assert.rejects(plan(withRoute(() => null), places, null, 0, { origin }), { code: 'unreachable' });
+});
+
+test('未传位置时以中央广场为参考，广场本身也可作为收藏站', async () => {
+  const places = pick('court1', 'hub', 'court3');
+  const trip = await plan(M, places, null);
+  checkTrip(trip, places, 'hub');
+  for (const origin of [M.hub, null, { k: 'position', at: [999, 999] }]) {
+    assert.deepEqual(trip, await plan(M, places, null, 0, { origin }));
+  }
+});
+
 test('大清单按馆就近排列，跨馆不折返，路网调用次数与站数成正比', async () => {
   const places = [M.hub, M.index.normal, M.index.h7];
   for (let i = 0; i < 100; i++) {
@@ -172,6 +277,37 @@ test('大清单按馆就近排列，跨馆不折返，路网调用次数与站�
   assert.equal(progress[0], 0);
   assert.equal(progress.at(-1), 1);
   assert.ok(progress.every((p, i) => i === 0 || p > progress[i - 1]));
+});
+
+test('全量自动规划先逛 7.1 馆，各馆连续且每个目录点只出现一次', async () => {
+  const places = Object.values(M.index).filter(p => p.at && p.k !== 'external');
+  const origin = position('壹A01');
+  let calls = 0;
+  const map = withRoute((...args) => { calls++; return N.route(...args); });
+  const trip = await plan(map, places, null, 0, { origin });
+  checkTrip(trip, places, trip.from.id);
+  assert.equal(calls, places.length - 1);
+  const halls = trip.order.map(p => p.h).filter((h, i, a) => h && h !== a[i - 1]);
+  assert.equal(halls[0], 7);
+  assert.equal(halls.length, new Set(halls).size);
+  const booths = M.H[1].tables.slice(0, 12);
+  checkTrip(await plan(M, booths, null, 0, { origin: position('壹A13') }), booths, '壹A12');
+});
+
+test('自动规划首段也响应进度和取消', async () => {
+  const controller = new AbortController(), origin = position('壹A12');
+  const progress = [];
+  const map = withRoute((a, b) => {
+    assert.equal(a, origin);
+    return N.route(a, b);
+  });
+  await assert.rejects(plan(map, pick('壹A01', '壹A03'), null, 0, {
+    origin, signal: controller.signal, progress(done, total) {
+      progress.push(done / total);
+      if (done) controller.abort();
+    }
+  }), { name: 'AbortError', code: 'aborted' });
+  assert.deepEqual(progress, [0, .25]);
 });
 
 test('已取消和计算途中取消都不会返回部分路线，长任务会让出事件循环', async () => {

@@ -69,7 +69,7 @@
     let pageFix,reusable=false,originRequest=null;
     // A wish-list walk starts with a destination only. Build the approach
     // from a fresh observation, never from the route preview or session.
-    let pendingDestination=null;
+    let pendingDestination=null,deferredRoute=false;
     let tracker,detector,direction,watch=null,loop=null,session=0,watchEpoch=0;
     let replyAt=0,signalAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
     let lastDraw=0,headingAt=0,displayed=null,screenAngle=null;
@@ -245,7 +245,7 @@
     }
     function stop({arrived=false,quiet=false,forget=false}={}){
       cancelOrigin();
-      pendingDestination=null;
+      pendingDestination=null;deferredRoute=false;
       session++;release();suspended=false;
       view.on=view.guiding=view.follow=view.waiting=false;
       view.compass='off';view.orientation=false;
@@ -312,20 +312,26 @@
       }
       if(tracker.fix(result,now,still)){
         if(pendingDestination){
-          const {place,preference}=pendingDestination;
+          const {place,preference,onOrigin}=pendingDestination;
           const origin=originPoint(t.lastFix);
-          const approach=M.nav.route(origin,place,preference);
-          if(!approach){
-            tracker.pause(M.nav.restricted(origin,place)?'restricted':'unroutable');
-            view.hasSignal=view.waiting=reusable=false;
-            if(request)request.fail();
-            refresh('route');return;
-          }
           pendingDestination=null;
-          tracker.useRoute(approach,now);
-          // Allow confirmation even if the first stop is already here.
-          t.near=!t.paused && approach.dist<=6 && M.nav.validLeg(origin.at,place.at) &&
-            M.nav.straight(origin.at,place.at,.18);
+          if(onOrigin){
+            // The first stop is not fixed. Let the wish planner choose it
+            // before displaying a leg or enabling an arrival confirmation.
+            onOrigin(origin);
+          }else{
+            const approach=M.nav.route(origin,place,preference);
+            if(!approach){
+              tracker.pause(M.nav.restricted(origin,place)?'restricted':'unroutable');
+              view.hasSignal=view.waiting=reusable=false;
+              if(request)request.fail();
+              refresh('route');return;
+            }
+            tracker.useRoute(approach,now);
+            // Allow confirmation even if the first stop is already here.
+            t.near=!t.paused && approach.dist<=6 && M.nav.validLeg(origin.at,place.at) &&
+              M.nav.straight(origin.at,place.at,.18);
+          }
         }
         failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
         liveFix=view.guiding?result:null;
@@ -611,7 +617,7 @@
     function begin(route,destination=null){
       cancelOrigin();
       const guiding=!!(route||destination);
-      if(!view.mobile||!secure||doc.hidden||(guiding?!view.canGuide:view.geoMissing))return false;
+      if(!view.mobile||!secure||doc.hidden||(guiding?!view.canGuide&&!destination:view.geoMissing))return false;
       stop({quiet:true});
       geoDenied=false;failedAt=signalAt=0;level='none';
       requestedAt=Date.now();
@@ -620,7 +626,7 @@
       tracker=W.CPTracker.create(M,K,geo);
       if(destination){
         pendingDestination={...destination,check:continuityCheck(requestedAt)};
-        tracker.state.confirmStops=true;
+        tracker.state.confirmStops=!destination.ordinary;
         reusable=false;
       }else if(!view.geoMissing)remembered();
       tracker.useRoute(route,requestedAt);
@@ -736,7 +742,10 @@
         if(t.confirmStops && t.p && !t.paused && !t.lost && t.route && t.route.dist-t.progress<=6 &&
           M.distance(t.p,t.route.to.at)<=6 && M.nav.validLeg(t.p,t.route.to.at) &&
           M.nav.straight(t.p,t.route.to.at,.18))t.near=true;
-        refresh('route');
+        // A multi-stop search may finish while the phone is in the
+        // background. Restore its card before any resumed sensor callback.
+        if(suspended)deferredRoute=true;
+        else refresh('route');
       }
     }
     function arrive(){
@@ -753,6 +762,11 @@
       suspended=false;
       if(Date.now()-hiddenAt>10000)tracker.pause('stale');
       if(!geoDenied){view.waiting=true;requestedAt=Date.now()}
+      if(deferredRoute){
+        deferredRoute=false;
+        refresh('route');
+        if(!view.on||suspended)return;
+      }
       listenMotion();listenOrientation();loop=setInterval(heartbeat,1500);subscribe();refresh('resume');
     }
     doc.addEventListener('visibilitychange',()=>doc.hidden?hide():show());

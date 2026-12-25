@@ -1,12 +1,4 @@
 /* Reuse the map's card, tab strip, drawer, preferences and navigation controls. */
-#app .tripEntry{display:flex;justify-content:space-between;align-items:center;width:calc(100% - 12px);margin:8px 6px 5px;padding:0 12px;min-height:44px;border-radius:12px;background:#e8f3f8;color:#174e70;white-space:nowrap}
-.tripEntry span,.tripEntry small{display:flex;align-items:center}
-.tripEntry span{font-size:14px;font-weight:720}
-.tripEntry span .ico{height:18px;width:18px;margin-right:6px}
-.tripEntry small{font-size:12px;font-weight:500;color:#426779}
-.tripEntry small .ico{height:15px;width:15px;margin-left:3px}
-.tripEntry+.filterbar{padding:3px 6px 1px}
-#app .tripEntry+.filterbar button{height:40px;margin-bottom:2px;border-radius:20px}
 #app .tripCard .pagehead .mini{min-height:34px;padding-inline:12px}
 #app .tripCard .btnrow button{min-width:0}
 #app .tripCard .btnrow button:disabled{color:#888d8a;background:#eef1f0;cursor:default}
@@ -18,6 +10,13 @@
 .tripHint b{font-size:14px;color:var(--ink)}
 .tripHint span,.tripTarget b,.tripName b,.tripName em,.tripName small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
 .tripHint span{padding-left:9px;border-left:1px solid #e5d69d}
+.tripHint{padding:6px 7px 6px 12px}
+.tripHint .tripHere{margin-left:auto;flex:none;min-height:36px;background:white;color:#1c536f;white-space:nowrap}
+.tripHint .tripHere[aria-pressed=true]{background:#e2f6ef;color:#07664f}
+#app.tinyWish .tripHint{gap:6px;padding-left:8px}
+#app.tinyWish .tripHere{padding-inline:7px}
+#app .tripCard .tripFallback{background:#fff5d8;color:#674d0e}
+#app .tripCard .tripFallback+.summary span{margin-left:auto}
 .tripChoice,.tripStop{display:flex;align-items:center;min-height:58px;position:relative;width:100%;border-radius:0}
 .tripChoice+.tripChoice{border-top:1px solid var(--line)}
 .tripChoice>button:first-child,.tripStop{justify-content:flex-start;text-align:left;flex:1;min-width:0;min-height:56px;padding:7px 6px}
@@ -60,4 +59,13 @@
 #app.tinyWish .tripCard .tripTarget{padding:7px 8px;gap:6px}
 #app.tinyWish .tripCard .navNextLine .mini{font-size:12px;padding:0 7px;margin-inline:2px}
 #app.tinyWish .tripCard .summary small{font-size:11px}
-#app.tinyWish .tripEntry{padding-inline:10px}
+#app:is(.tinyWish,.landscape) .tripCard .pagehead{padding-inline:10px}
+#app:is(.tinyWish,.landscape) .tripCard .pagehead h2{min-width:0;font-size:15px}
+#app:is(.tinyWish,.landscape) .tripCard .pagehead .routeKey{padding-inline:8px;min-width:44px}
+#app:is(.tinyWish,.landscape) .tripCard .pagehead .routeKey .ico{display:none}
+#app:is(.tinyWish,.landscape) .tripCard .systemButton{margin-left:5px;padding-inline:6px}
+#app.landscape .tripHint{padding-left:8px;gap:6px}
+#app.landscape .tripHint .tripHere{padding-inline:6px}
+#app.landscape .tripHint .tripHere[aria-pressed=false] .ico{display:none}
+#app.landscape .tripCard .tripHint span{padding-left:6px;font-size:12px}
+#app.landscape .tripCard .pagehead h2{font-size:14px;letter-spacing:-.35px;white-space:normal;line-height:1.2;word-break:keep-all;text-wrap:balance}

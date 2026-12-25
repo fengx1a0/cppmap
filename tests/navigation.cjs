@@ -396,12 +396,17 @@ async function androidFallbacks(browser,url){
   });
   try{
     const p=await open(noAPI,url);
-    assert.equal(await p.locator('#locate').isVisible(),false);
+    await press(p,'locate');
+    await waitText(p,'#toaster','中央广场');
+    assert.equal(await p.locator('#locate').getAttribute('aria-pressed'),'false');
+    assert.equal(await p.locator('#locateReadout').isVisible(),false);
     await p.locator('#search').tap();await p.locator('#search').fill('壹A01');
     await press(p,'choose','壹A01');await press(p,'dest');
     await p.locator('#originStatus[data-state="missing"]').waitFor();
-    assert.match(await button(p,'from').innerText(),/当前位置/);
-    assert.equal(await p.locator('.steps,.summary').count(),0);
+    assert.match(await button(p,'from').innerText(),/中央广场 · 默认起点/);
+    assert.equal(await p.locator('.steps,.summary').count(),2);
+    assert.equal(await button(p,'navStart').count(),0);
+    await press(p,'overview');
     await press(p,'originEntry');
     await waitText(p,'.navConsent','未开放');
     assert.equal(await button(p,'navStart').count(),0);

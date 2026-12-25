@@ -200,7 +200,7 @@ function hexStar(c,x,y,r,cl){
 function decorate(c,v,state){
  var k=v.k,w=v.w,h=v.h,screen=state.mobile,small=k<.69,whole=k<1.74&&!(state.sel&&state.sel.k==='hall'),pl=state.route,pick=state.sel,t=state.tab;
  var active=state.loc&&state.loc.guiding?state.loc.track:null;
- if(active)pl=active.route;
+ if(active)pl=active.route||(!state.trip&&state.defaultOrigin?state.route:null);
  if(state.loc&&state.loc.arrival)pl=null;
  const trip=state.mode==='plan'&&state.trip?.plan;
  if(trip)pl=trip;
@@ -380,13 +380,18 @@ function decorate(c,v,state){
   const arrived=state.loc?.arrival,guiding=!arrived&&state.loc?.guiding;
   const current=arrived?last:guiding?state.trip.index||0:0;
   const focused=state.trip.focus?order.findIndex(p=>p.id===state.trip.focus):-1;
+  const reference=guiding&&state.trip.fallback?.route;
   const live=guiding&&!blocked&&active?.route;
   if(!arrived){
    // A live approach replaces only the leg into the current stop. While
    // waiting for a fix, keep the original plan, never invent an approach.
    const start=live||blocked?current:Math.max(0,current-1);
-   if(start<legs.length)routeLine(trip,null,start,!!live||blocked);
+   if(start<legs.length)routeLine(trip,null,start,!!live||!!reference||blocked);
    if(live)routeLine(live,active)
+   else if(reference){
+    routeLine(reference,null);
+    pin(reference.from,reference.points[0],green,'默认 · 中央广场','from',null,true);
+   }
   }
   const badges=[],compact=order.length>12&&k<5;
   const right=w-(screen?54:62),bottom=Math.min(boundBottom,state.mapBottom||h)-3;
@@ -419,7 +424,7 @@ function decorate(c,v,state){
   if(current!==last)place(last);
   for(let i=current+1;i<last;i++)place(i);
   for(let i=current-1;i>=0;i--)place(i);
-  if(live)routeSteps(live);
+  if(live||reference)routeSteps(live||reference);
   for(const {x,y,cx,cy,H,cl} of badges){
    if(Math.hypot(cx-x,cy-y)<=H/2)continue;
    stroke([[x,y],[cx,cy]],4,white);stroke([[x,y],[cx,cy]],2,cl);mark(x,y,cl,3)
@@ -446,7 +451,7 @@ function decorate(c,v,state){
    if(labelX!==undefined){size(12,700);text(title,labelX,cy+.6,ink)}
   }
  }
- const blocked=active&&['restricted','unroutable','outside'].includes(active.reason);
+ const blocked=active&&!(state.defaultOrigin&&!active.route)&&['restricted','unroutable','outside'].includes(active.reason);
  if(trip)drawTrip();
  else if(pl&&!blocked)drawRoute(pl);
  if(!pl&&state.mode==='plan'&&state.to&&!state.loc?.arrival)pin(state.to,state.to.at,red,'终 · '+routeLabel(state.to),'to');
