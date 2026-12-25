@@ -91,6 +91,9 @@ function sensors(engine){
 // before and after the marker pass so a blue route cannot pass as an arrow.
 function observe(){
   const ui=window.CPNavUI,draw=ui.draw;
+  document.addEventListener('focusout',e=>{
+    if(e.target.matches('input,textarea'))window.lastInputBlur=performance.now();
+  });
   if(typeof ui.marker!=='function')throw Error('This build lacks CPNavUI.marker');
   const paint=MapCP.plane;
   let repaints=0;
@@ -210,6 +213,10 @@ async function exercise(engine,url){
     await check('upright','route',90,0);
     await p.evaluate(()=>inputs.face(0));
     await check('compass','compass',0,0);
+    // Search schedules an independent viewport check 570 ms after blur.
+    // Let it render before measuring the cost of a compass-only frame.
+    await p.waitForFunction(()=>window.lastInputBlur==null || performance.now()-window.lastInputBlur>=570);
+    await frame();
     // A stable source can turn across north without repainting map labels.
     const repaint=await p.evaluate(()=>{inputs.face(354);return lastFrame.repaints});
     const tilt=await frame();

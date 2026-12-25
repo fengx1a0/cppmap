@@ -307,9 +307,12 @@ async function replay(browser,url,width,height){
     await signal(p,'finding');
     assert.equal(await left(),281,'a callback from before suspension changed progress');
     assert.equal(await p.locator('#toaster').isVisible(),false);
-    // A fresh reading in another hall must replan to the same booth.
+    // The next hall is 315 walking metres away. A flight in 18 seconds
+    // cannot replace the route. Allow the same fix after a plausible walk.
     const [x,y]=w.MapCP.index['贰T69'].at;
-    await gps(x,y,18000);await signal(p,'normal');
+    await gps(x,y,18000);await signal(p,'weak');
+    assert.equal(await left(),281,'impossible jump changed progress');
+    await gps(x,y,210000);await signal(p,'normal');
     assert.equal(await left(),201);
     assert.match(await button(p,'to').innerText(),/壹A01/);
     await shots(p,'reacquired-'+tag);

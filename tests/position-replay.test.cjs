@@ -74,7 +74,10 @@ test('系统持续外偏 20 米，同一批观测下先确认起点可降低行�
   assert.ok(b.nearMax != null && b.nearMax < a.nearMax);
   assert.equal(b.finalError, b.trace.at(-1).error);
   // 最后两秒即使重新采纳偏点，47 个时点的 P95 也可能保持不变。
-  assert.ok(anchored.max < 3 && b.finalError < a.finalError);
+  // Both estimates can reach the goal by real steps even when biased
+  // coordinates are rejected. Compare the whole walk rather than its last point.
+  assert.ok(anchored.max < 3 && b.finalError < 3);
+  assert.ok(plain.max > 15 && plain.walking.median > anchored.walking.median);
   assert.equal(b.arrival, null);
 });
 

@@ -201,8 +201,15 @@ async function exercise(engine,url){
       await press(p,'from');await press(p,'originHere');await locating(p,2);
       await reply(p,2);await route(p);await idle(p,2);
       await press(p,'from');await press(p,'originHere');await locating(p,3);
-      await reply(p,3,{x:243});await route(p,'cos');await idle(p,3);
-    });
+      // Refresh must not teleport the origin 243 metres within a second.
+      await reply(p,3,{x:243});await locating(p,3);
+      await reply(p,3,{x:243});await locating(p,3);
+      await reply(p,3);await route(p);await idle(p,3);
+      // The same place is reachable after a genuine walk.
+      await p.clock.fastForward(180000);
+      await press(p,'from');await press(p,'originHere');await locating(p,4);
+      await reply(p,4,{x:243});await route(p,'cos');await idle(p,4);
+    },{clock:true});
     await run('back',async p=>{
       await detail(p);await press(p,'dest');await locating(p);
       await press(p,'back');await idle(p,1);

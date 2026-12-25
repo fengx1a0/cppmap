@@ -4,7 +4,7 @@ The original application **小多web** was created by **多不会 (duobuhui)**. 
 
 [Live map](https://111.229.150.20/cpmap/) · [iPhone field test](https://111.229.150.20/cpmap/check/) · [中文](README.md) · [MIT license](LICENSE)
 
-The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.5.0 build verification](docs/releases/v1.5.0.md).
+The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.5.1 build verification](docs/releases/v1.5.1.md).
 
 ## Run locally
 
@@ -49,6 +49,7 @@ npm run test:origin
 npm run test:arrow
 npm run test:calibration
 npm run test:turns
+npm run test:walls
 npm run test:offline-navigation
 npm run test:heading
 npm run test:system

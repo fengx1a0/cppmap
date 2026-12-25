@@ -23,7 +23,7 @@ python3 tools/build.py
 python3 -B tests/serve.py --preview --port 8787
 ```
 
-正式上线请按[部署与回退手册](deploy/README.md)配置 HTTPS、备份服务和证书续期。仓库包含部署模板和点位白名单，证书与用户数据由各部署实例自行管理。[核对 v1.5.0 线上构建](docs/releases/v1.5.0.md)。
+正式上线请按[部署与回退手册](deploy/README.md)配置 HTTPS、备份服务和证书续期。仓库包含部署模板和点位白名单，证书与用户数据由各部署实例自行管理。[核对 v1.5.1 线上构建](docs/releases/v1.5.1.md)。
 
 ## 逛展时怎么用
 
@@ -58,6 +58,7 @@ npm run test:origin
 npm run test:arrow
 npm run test:calibration
 npm run test:turns
+npm run test:walls
 npm run test:offline-navigation
 npm run test:heading
 npm run test:system

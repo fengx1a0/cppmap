@@ -152,6 +152,9 @@
         return callback(originPoint(pageFix),'');
       }
       const probe=W.CPTracker.create(M,K,geo);
+      // Use a recent observation from this page only to check continuity.
+      // A refresh must still obtain and accept an independent current fix.
+      if(pageFix && started-pageFix.at<=45000)probe.restore(pageFix,started);
       const request=originRequest={finish};
       let watching=false,reason='timeout';
       function finish(error,fix){

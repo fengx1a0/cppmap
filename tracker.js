@@ -57,6 +57,17 @@
     return diff;
   }
 
+  // The arrival hall's closed doors are drawn over openings in the base
+  // floor. A user marker must have clearance from these closed thresholds.
+  function onClosedDoor(M,p) {
+    if(!M.H?.[7] || p[0]<3 || p[1]<87)return false;
+    const [u,v]=M.uv(7,p);
+    return M.H[7].portals.some(d=>{
+      if(d.id===1)return false;
+      const x=u-d.u,y=v-d.v;
+      return abs(x*d.dv-y*d.du)<.34 && abs(x*d.du+y*d.dv)<d.w/2+.32;
+    });
+  }
   // Resolve only nearby cells on the navigable floor, never an arbitrary
   // boundary cell for an out-of-venue fix. Do not cross a hall wall to snap.
   function floorPoint(M, K, p, limit) {
@@ -64,7 +75,7 @@
     if (!pass || !p || p.length<2 || !p.every(finite) || p.some(v => abs(v) > mid * unit + limit)) return null;
     const zone = K.zoneAt(p[0], p[1]);
     if (!(zone>0)) return null;
-    if (zone > 0 && nav.clear(p, .35) && nav.nearest(p)) return p;
+    if (nav.clear(p,.35) && !onClosedDoor(M,p) && nav.nearest(p)) return p;
     const ix = round(p[0] / unit) + mid, iy = round(p[1] / unit) + mid;
     let closest = null, best = limit + .001;
     const band = Math.ceil(limit / unit);
@@ -75,7 +86,7 @@
         if (d >= best) continue;
         const z = K.zoneAt(q[0], q[1]);
         if (!z || (zone > 0 && z !== zone && (zone <= 8 || z <= 8))) continue;
-        if (nav.validLeg(p,q) && nav.clear(q, .32)) {best = d; closest = q}
+        if (nav.validLeg(p,q) && nav.clear(q,.32) && !onClosedDoor(M,q)) {best = d; closest = q}
       }
     }
     return closest;
@@ -159,6 +170,7 @@
     let initialRadius = 0, manualBase = false, selectedRoute = null, stillAccuracy = 0;
     let heldSince=0, unplaced=0, confirmedSign=0, confirmedAt=0;
     let gyroAt=0, gyroSign=0, gyroSteps=0, blindMeters=0, requireDirection=false;
+    let rejected=null, detour=null;
 
     function resetCourse() {
       forwardSteps = reverseSteps = mismatch = 0;
@@ -177,6 +189,7 @@
       state.holding=requireDirection=false;
     }
     function anchor(p, now, radius, source, trusted=true) {
+      rejected=detour=null;
       manualBase=source==='manual';
       anchorAt = now; initialRadius = radius; walked = 0;
       if (source !== 'gps') freshWalk(now);
@@ -236,15 +249,17 @@
     }
     function canMatch(p, q, radius) {
       const a=K.zoneAt(...p), b=K.zoneAt(...q.point);
-      return (a===b || a>8 && b>8) && q.error<=clamp(radius*.70,5,12) &&
-        nav.validLeg(p,q.point) && nav.straight(p,q.point,.21);
+      return (a===b || a>8 && b>8) && !K.westFlow?.crosses(p,q.point) &&
+        q.error<=clamp(radius*.70,5,12) &&
+        nav.validLeg(p,q.point) && nav.straight(p,q.point,.21) && !onClosedDoor(M,q.point);
     }
-    function match(p, now, fresh) {
+    function match(p, now, fresh, previous=null) {
       const r=state.route;
       if (!state.running || !r) return;
       const prior = fresh ? null : state.progress;
       const q=projectOnRoute(r,p,prior,16);
-      if (canMatch(p,q,state.radius)) {
+      if (canMatch(p,q,state.radius) && (!previous || distance(p,q.point)<.01 ||
+          (nav.validLeg(previous,q.point) && nav.straight(previous,q.point,.18)))) {
         state.progress=q.d;
         state.p=q.point;
         return;
@@ -276,6 +291,7 @@
     }
     function revoke(){
       freshWalk(0);
+      rejected=detour=null;
       // Drop the position and any automatically rerouted path derived from
       // it. An explicitly confirmed landmark may still support step counting.
       jump=arrival=strideAnchor=stride=state.lastFix=null;
@@ -285,7 +301,104 @@
       Object.assign(state,{p:null,measuredAt:0,heading:null,source:'waiting',
         radius:0,paused:false,progress:0,route:selectedRoute,reason:'denied'});
     }
+    function rejectPosition(at,blocked=false) {
+      // Keep the last confirmed fix and the step stream. These callbacks
+      // never count as route progress, a new origin or arrival evidence.
+      if(!rejected || at-rejected.last>8500)
+        rejected={since:jump && at-jump.at<=8500 ? jump.at : at};
+      rejected.last=at;
+      if(blocked)rejected.walk=null;
+      jump=null;
+      state.near=false;
+      lose('jump');
+      return false;
+    }
+    function clearThreshold() {
+      // The west barrier can close under an existing point at 15:00. Move
+      // that old anchor only onto free floor on its own side of the barrier.
+      const west=K.westFlow,p=state.p;
+      if(!p || !west?.near?.(p[0],p[1],.35) || !west.closed() || nav.clear(p,.32))return;
+      const safe=floorPoint(M,K,p,2);
+      if(safe && !west.crosses(p,safe)){
+        state.p=safe;state.near=false;arrival=detour=null;
+      }
+    }
+    // A plausible first corner fix may be waiting for confirmation. Also
+    // allow a new sequence of precise fixes to demonstrate an actual walk
+    // after a burst of bad data. Repeats and back-and-forth jitter do not
+    // build up travel time. The full route still has to fit the time budget.
+    function continuedWalk(p,at,quiet,accuracy) {
+      if(quiet || accuracy>15){
+        if(rejected)rejected.walk=null;
+        return false;
+      }
+      const prev=jump || rejected?.walk;
+      if(prev){
+        const seconds=(at-prev.at)/1000;
+        if(seconds<.75)return false;
+        const d=distance(prev.p,p);
+        if(seconds<=8.5 && nav.validLeg(prev.p,p)){
+          // Measured but unplaced steps can corroborate two noisy fixes.
+          // Never add those steps to the route or count a repeated point.
+          if(state.holding && unplaced>=2.5 && at-lastStep<=2200 &&
+              d>=2 && d<=3.2*seconds+accuracy)return true;
+          if(d>=.65 && d<=3.2*seconds+.5 && nav.straight(prev.p,p,.18)){
+            if(jump)return d>=2.5 && seconds>=1.5;
+            const net=distance(prev.start,p), length=prev.length+d;
+            if(net>=.8*length){
+              rejected.walk={...prev,p,at,length};
+              return net>=2.5 && at-prev.since>=1800;
+            }
+          }
+        }
+      }
+      if(rejected)rejected.walk={p,at,start:p,since:at,length:0};
+      return false;
+    }
+    function observationTime(p,at,quiet,accuracy) {
+      // Repeated bad readings are not independent evidence of a walk. Use
+      // the time of the first implausible fix, not the age of the last good
+      // one growing unboundedly. Steps continue to move the reference point.
+      if(rejected && at-rejected.last>8500)rejected=null;
+      if(rejected)rejected.last=at;
+      if((jump||rejected) && continuedWalk(p,at,quiet,accuracy)){
+        if(rejected)rejected.walk=null;
+        return at;
+      }
+      return rejected?.since??(jump && at-jump.at<=8500 ? jump.at : at);
+    }
+    function reachable(p,at,first,acrossWall,quiet) {
+      const old=state.p;
+      if(!old)return true;
+      // The marker may already have advanced using steps. Do not spend the
+      // same elapsed seconds again on a shortcut across a wall.
+      const seconds=max(0,(first-(acrossWall?state.measuredAt:anchorAt))/1000);
+      const travel=3.2*seconds;
+      const d=distance(old,p);
+      if(!acrossWall)return d<=12.5+travel;
+      if(quiet && seconds<45)return false;
+      // At a wall end even a short detour can fit within the error radius.
+      // Seeing the same point across it twice is not evidence of turning.
+      if(seconds<10 && first<at && jump && at-jump.at>=750)return false;
+      // A nearby point across a partition may be tens of metres away by
+      // foot. Check the legal detour, not the accuracy circle. Avoid a full
+      // venue search for short jumps across closed or one-way thresholds.
+      const budget=3+travel;
+      if(d>budget || (!nav.validLeg(old,p) && seconds<15))return false;
+      if(typeof nav.route!=='function')return false;
+      const point=at=>({k:'position',at,p:at,h:M.hallAt(...at)||0,name:'定位点'});
+      const closed=!!K.westFlow?.closed();
+      if(!detour || detour.closed!==closed || distance(detour.from,old)>.45 ||
+          !nav.validLeg(old,detour.from) || !nav.straight(old,detour.from,.18) ||
+          distance(detour.to,p)>.45 || !nav.validLeg(detour.to,p) ||
+          !nav.straight(detour.to,p,.18)){
+        const path=nav.route(point(old),point(p),0);
+        detour={from:old.slice(),to:p.slice(),closed,meters:path?.dist??Infinity};
+      }
+      return detour.meters+distance(detour.from,old)+distance(detour.to,p)<=budget;
+    }
     function fix(reading, now, still=false) {
+      clearThreshold();
       const c=reading && reading.coords, at=reading && reading.timestamp;
       if (finite(at)&&at<=lastReading)return false;
       if (!c || !finite(at) || at>now+1500 || now-at>8500 ||
@@ -307,6 +420,10 @@
         lose('weak');return false;
       }
       const mapped=raw;
+      // Some solid cores have no zone ID. A bad fix in one of them is an
+      // indoor obstruction, not evidence that the user left the venue.
+      if(state.p && (K.ground?.clear(...raw,.18)===false||onClosedDoor(M,raw)))
+        return rejectPosition(min(at,now),true);
       const p=hypot(...raw)<=455?floorPoint(M,K,mapped,min(9,acc+3)):null;
       if(!p){
         // An off-map provider may send the same invalid fix repeatedly.
@@ -324,20 +441,28 @@
         lose('anchorMismatch');
         return false;
       }
-      // Reject an isolated physically implausible jump. A corroborating
-      // reading, or a plausible fix after an outage, corrects immediately.
+      // Reject impossible travel before writing any new position or route.
       const reliable=state.measuredAt>0;
       const acrossWall=state.p&&(!nav.validLeg(state.p,p)||!nav.straight(state.p,p,.18));
-      const closeInTime=now-state.measuredAt<10000;
+      const sampled=min(at,now), observed=observationTime(p,sampled,quiet,acc);
+      if(!reachable(p,sampled,observed,acrossWall,quiet))return rejectPosition(sampled);
+      // Do not age out a pending wall check just by resending the same
+      // coordinates or suspending the position provider.
+      const closeInTime=observed-state.measuredAt<10000;
       const quality=hypot(geo.uncertainty,acc);
       // Step evidence can span several high-frequency watch callbacks.
       // A lone fix must not undo a walk or choose a different aisle. Let
       // precise observations take over again after a break in the walk.
-      const recent=state.running && !state.paused && !state.holding && state.p && now-lastStep<=2500 &&
+      const stepping=state.running && !state.paused && !state.holding && state.p && now-lastStep<=2500;
+      const recent=stepping &&
         (at-anchorAt<=8500 || (acc>10 && state.lastFix && at-state.lastFix.at<=45000));
       const direction=recent && forwardSteps>=2 ? 1 : recent && reverseSteps>=3 ? -1 : 0;
       const moving=recent && (direction!==0 || walked>=1);
-      const projection=moving && projectOnRoute(state.route,p,state.progress,16);
+      const coarseWalk=stepping && acc>15 && walked>=1;
+      const projection=(moving||coarseWalk) && projectOnRoute(state.route,p,state.progress,16);
+      if(coarseWalk && !canMatch(p,projection,quality)){
+        lose('weak');return false;
+      }
       // Allow a good fix to correct a few missed strides. Require agreement
       // sooner for readings too imprecise to resolve a ten metre aisle.
       const rollback=acc>10 ? 3 : clamp(1.5*acc,3,10);
@@ -345,13 +470,15 @@
         abs(projection.d-state.progress)>12 || direction*(projection.d-state.progress)<-rollback);
       // A second independent fix can place the visitor in another corridor.
       // Never draw a direct segment between opposite sides of a wall.
-      if (state.p && reliable && !state.paused && now-state.measuredAt<16000 &&
-          (conflict||(acrossWall&&closeInTime)||distance(p,state.p)>max(36, 2*acc + state.radius + 3*(now-state.measuredAt)/1000))) {
+      const large=state.p && distance(p,state.p)>max(36,2*acc+state.radius+3*(now-state.measuredAt)/1000);
+      if (state.p && reliable && ((acrossWall&&closeInTime) ||
+          (!state.paused && now-state.measuredAt<16000 && (conflict||large)))) {
         const agrees=jump && at-jump.at<=12000 && distance(p,jump.p)<=max(7,min(acc,14)) &&
           K.zoneAt(...p)===K.zoneAt(...jump.p) && nav.validLeg(jump.p,p) && nav.straight(jump.p,p,.18);
         if(!agrees || at-jump.at<750 || (conflict && acc>15)){
           if(!agrees)jump={p,at};
-          state.reason='jump';arrival=null;return false;
+          if(!state.paused)state.reason='jump';
+          arrival=null;return false;
         }
         resetCourse();strideAnchor=null;
       }
@@ -392,7 +519,7 @@
       if(state.holding || state.paused || conflict || acrossWall || d>12 || now-confirmedAt>30000)
         resetTurn();
       anchor(position,at,quality,'gps',acc<=15);
-      if(!settled || first)match(state.p,now,first);
+      if(!settled || first)match(state.p,now,first,old);
       if(!state.paused && acc<=15)notice.reset(min(now,at));
       if (acc<=6 && state.running && state.route) {
         const a=strideAnchor;
@@ -429,6 +556,7 @@
       if(state.route)state.progress=state.route.dist;
     }
     function tick(now) {
+      clearThreshold();
       notice.check(now);
       if (state.p && !state.lost && now-anchorAt>8500)lose('timeout');
       if (arrival && now-arrival>8500)arrival=null;
@@ -518,6 +646,7 @@
       const to=clamp(d+(reverse?-m:m),0,r.dist);
       const q=along(r,to);
       if(!nav.validLeg(p,q)){pause('restricted');return false}
+      if(!nav.clear(q,.18)||onClosedDoor(M,q))return hold(event.at,m);
       const radius=hypot(initialRadius,4+walked*.19)+unplaced;
       if (walked+unplaced+m>160 || radius>39) {pause('drift');return false}
       walked+=m;

@@ -111,14 +111,16 @@ test('恢复时校验缓存，旧锚点只显示，更新较晚的过时回调�
   atPoint(older.state.p, [21, 0]);
 });
 
-test('暂时失去信号后孤立跳点不移动箭头，连续一致的读数可纠正位置', () => {
+test('短时断讯下重复百米飞点不能自证，确实有时间走到的新位置可重新接入', () => {
   const t = begin(path([0, 0], [130, 0]));
   assert.ok(fix(t, [0, 0]));
   assert.equal(fix(t, [0, 0], 1000, 60), false);
   assert.equal(fix(t, [100, 0], 1000), false);
   atPoint(t.state.p, [0, 0]);
   atPoint(t.state.lastFix.p, [0, 0]);
-  assert.ok(fix(t, [100, 0]));
+  assert.equal(fix(t, [100, 0]),false);
+  atPoint(t.state.lastFix.p, [0, 0]);
+  assert.ok(fix(t, [100, 0],50000));
   atPoint(t.state.p, [100, 0]);
   assert.equal(t.state.source, 'gps');
   assert.equal(t.state.paused, false);
@@ -285,7 +287,7 @@ test('7.1 馆外定位不能向馆内规划，馆内临时起点出馆只能走 
   checkRoute(r);
 });
 
-test('7.1 非出口门两侧的跳点需再次定位确认，重算后不保留穿门线段', () => {
+test('7.1 非出口门两次异侧读数不能代替从 01 门实际绕行', () => {
   const a = gateSide(2, 1.2), b = gateSide(2, -1.2);
   for (const [from, to] of [[a, b], [b, a]]) {
     assert.equal(N.validLeg(from, to), false);
@@ -293,9 +295,10 @@ test('7.1 非出口门两侧的跳点需再次定位确认，重算后不保留�
     assert.ok(fix(t, from));
     assert.equal(fix(t, to), false);
     atPoint(t.state.p, from);
-    assert.ok(fix(t, to));
-    atPoint(t.state.p, to);
-    assert.equal(t.state.route.exitsSeven, N.inSeven(to));
+    assert.equal(fix(t, to),false);
+    atPoint(t.state.p, from);
+    assert.ok(fix(t, from));
+    assert.equal(t.state.route.exitsSeven, N.inSeven(from));
     checkRoute(t.state.route);
   }
 });
