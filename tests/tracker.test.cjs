@@ -687,3 +687,150 @@ test('晚到的旧坐标不能覆盖较新的步伐，持续弱定位不能反�
   near(t.state.progress, 42);
   assert.equal(t.state.lost, false);
 });
+
+test('停步后没有可靠方向时只扩大范围，移动中自动恢复，旧位置不能重新放行',()=>{
+  const t=begin(path([0,0],[165,0]));
+  assert(fix(t,[48,0]));
+  for(let i=0;i<8;i++)assert(walk(t));
+  const d=t.state.progress,radius=t.state.radius;
+  t.tick(now+=6000);
+  for(let i=0;i<12;i++)assert.equal(walk(t,null),false);
+  assert(t.state.holding);assert(!t.state.paused);assert(!t.state.caution);
+  near(t.state.progress,d);
+  assert(t.state.radius>radius+5);
+  assert.equal(t.state.near,false);
+  assert(!t.fix(reading([35,0],4,now-2200),now));
+  assert(t.state.holding);
+  assert(!walk(t,270));assert(!walk(t,270));assert(walk(t,270));
+  assert(!t.state.holding);
+  near(t.state.progress,d-.7);
+  assert(!t.state.caution);
+  assert(fix(t,[45,0]));
+  near(t.state.progress,45);assert(!t.state.holding);
+});
+
+test('连续步行可短时接力，长时间双源失效不无限向前。单个方向读数与粗坐标不消除未决状态',()=>{
+  for(const weak of [true,false]) {
+    const t=begin(path([0,0],[160,0]));
+    assert(fix(t,[20,0]));
+    for(let i=0;i<5;i++)assert(walk(t));
+    const origin=t.state.progress;
+    for(let i=0;i<60;i++) {
+      walk(t,null);
+      if(weak&&i%6===5)fix(t,[t.state.progress,0],10,18);
+    }
+    assert(t.state.holding && t.state.caution);assert(t.state.progress-origin<=22.01);
+    assert(!t.state.paused);
+    assert(!walk(t,90));assert(t.state.holding);
+    assert(!fix(t,[40,0],100,21));assert(t.state.holding);
+    assert(fix(t,[40,0],320,5));
+    assert(!t.state.holding&&!t.state.caution);
+    near(t.state.progress,40);
+  }
+});
+
+test('丢方向前曾有逆向或侧向冲突，旋转屏幕后也不按原路线前推',()=>{
+  for(const sequence of [[270,270],[270,270,270],[0,0]]) {
+    const t=begin(path([0,0],[160,0]));assert(fix(t,[30,0]));
+    for(let i=0;i<8;i++)walk(t);
+    for(const h of sequence)walk(t,h);
+    if(sequence.length===3)t.breakSequence();
+    const d=t.state.progress;
+    for(let i=0;i<10;i++)assert(!walk(t,null));
+    assert(t.state.holding);near(t.state.progress,d);
+    assert(!t.state.caution);
+    for(let i=0;i<4;i++)walk(t,90);
+    assert(!t.state.holding);assert(t.state.progress>d);
+  }
+});
+
+test('一次转身、单次缓弯、长时间稳定的横向移动、单步摇摆均不显示额外提醒',()=>{
+  const scenarios=[
+    [[90,42],[0,38]],[[90,24],[30,6],[330,6],[270,24]],
+    [[90,42],[270,34]],Array.from({length:80},(_,i)=>[i%2?20:160,1])
+  ];
+  for(const seq of scenarios){
+    const t=begin(path([0,0],[190,0]));assert(fix(t,[50,0]));
+    for(const [h,n] of seq)for(let i=0;i<n;i++) {
+      walk(t,h);assert(!t.state.caution);
+    }
+    assert(!t.state.arrived);
+    // 极长的不确定路段可超过 39 米的推算上限。此时等位置更新，不能向未知方向补步。
+    for(let i=0;i<5;i++)walk(t,90);
+    if(t.state.reason==='drift') {
+      assert(t.state.radius>38);assert(!t.state.caution);
+      assert(fix(t,[50,0]));
+    }
+    assert(!t.state.paused&&!t.state.holding);
+  }
+});
+
+test('有步伐且持续缺定位和多次方向冲突才提示，正常方向恢复、静置、可信位置或重规划可自动消退',()=>{
+  for(const action of ['steps','idle','gps','plan']){
+    const t=begin(path([0,0],[190,0]));assert(fix(t,[50,0]));
+    const start=now;
+    for(const h of [90,180,270,0,180,90])for(let i=0;i<8;i++){
+      walk(t,h);
+      if(now-start<20000)assert(!t.state.caution);
+    }
+    assert(t.state.caution,action);
+    if(action==='steps')for(let i=0;i<12;i++)walk(t,90);
+    if(action==='idle')t.tick(now+=8000);
+    if(action==='gps')assert(fix(t,[65,0]));
+    if(action==='plan')t.useRoute(t.state.route,now);
+    assert(!t.state.caution,action);
+    for(const h of [90,180,270,0,180,90])for(let i=0;i<8;i++){
+      walk(t,h);assert(!t.state.caution,'同一轮不重复提示，短期恢复后仍有静默期');
+    }
+  }
+});
+
+test('长时间方向缺失时，零星一个方向样本不能反复打断判断',()=>{
+  const t=begin(path([0,0],[175,0]));assert(fix(t,[50,0]));
+  for(let i=0;i<10;i++)walk(t);
+  const origin=t.state.progress;
+  now+=5500;
+  for(let i=0;i<32;i++)walk(t,i%8===7?90:null);
+  assert(t.state.holding&&t.state.caution);
+  near(t.state.progress,origin);
+  for(let i=0;i<11;i++)walk(t,90);
+  assert(!t.state.holding&&!t.state.caution);
+});
+
+test('短时陀螺反转证据只能更改已确认的步行方向，过期、转屏或缺帧停止逆推',()=>{
+  for(const kind of ['valid','stale','reset','noReference','future']){
+    const t=begin(path([0,0],[155,0]));assert(fix(t,[55,0]));
+    for(let i=0;i<10;i++)walk(t,kind==='noReference'?null:90);
+    now+=7000;
+    const d=t.state.progress;
+    const turn={angle:178,at:kind==='future'?now+6000:kind==='stale'?now-5500:now,reverse:true};
+    const relative=()=>t.step({at:now+=500,meters:.7,heading:null,confidence:0,turn});
+    if(kind==='reset')t.breakSequence();
+    assert(!relative());assert(!t.state.caution);
+    if(kind==='valid'){
+      assert(relative());assert(relative());
+      near(t.state.progress,d-1.4);
+      assert(t.state.uncertain);
+      assert(!walk(t,null));near(t.state.progress,d-1.4);
+    }else{
+      assert(!relative());near(t.state.progress,d);
+    }
+    assert(t.state.holding);
+  }
+});
+
+test('同一路段位置纠正强度随读数精度与新鲜度变化',()=>{
+  const corrected=(accuracy,age=0)=>{
+    const t=begin(path([0,0],[150,0]));
+    assert(fix(t,[30,0]));
+    for(let i=0;i<8;i++)walk(t);
+    const before=t.state.progress;
+    now+=700;
+    assert(t.fix(reading([before+4,0],accuracy,now-age,{speed:1.25}),now));
+    return t.state.progress-before;
+  };
+  assert(corrected(3)>corrected(8));
+  assert(corrected(8)>corrected(14));
+  assert(corrected(14)>corrected(18));
+  assert(corrected(6)>corrected(6,600));
+});

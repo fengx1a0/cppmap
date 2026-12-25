@@ -29,9 +29,9 @@
   }
   function rangeText(loc){
     const t=loc.track;
-    if(!t?.p||t.paused||!(t.radius>0))return '';
-    const basis=t.source==='steps'&&(t.lost||!loc.hasSignal)?'步行估算 · ':
-      t.source==='last'?'上次位置 · ':'';
+    if(!t?.p||(t.paused&&!t.holding)||!(t.radius>0))return '';
+    const basis=t.holding||t.source==='last'?'上次位置 · ':
+      t.source==='steps'&&(t.lost||!loc.hasSignal)?'步行估算 · ':'';
     return basis+'预估范围 '+Math.ceil(t.radius)+' 米';
   }
   function readout(loc){
@@ -60,28 +60,34 @@
     if(!status)return;
     const r=t.route;
     const set=(el,str)=>{if(el&&el.textContent!==str)el.textContent=str};
+    const show=(el,visible)=>{if(el.hidden===visible)el.hidden=!visible};
     const current=r.stops.findIndex((q,i)=>i>0 && q.d>t.progress+1);
     const next=r.stops[current>0?current:r.stops.length-1];
-    const paused=t.paused||!t.p;
+    const paused=(t.paused&&!t.holding)||!t.p;
+    const live=!paused&&!t.holding;
     set(status,signalName(loc));
     status.dataset.signal=loc.signal;
     const force=document.querySelector('[data-act="navForce"]');
     force.disabled=!!loc.calibrating;
     force.setAttribute('aria-busy',String(force.disabled));
     const marker=document.getElementById('navNext');
-    set(marker, paused?'':t.near?'请核对目的地 · '+W.MapCP.nav.title(s.to):
+    // The tracker decides when to warn. Keep the status node and its text
+    // intact between transitions so position updates don't announce it again.
+    show(document.getElementById('navCaution'),!!t.caution);
+    show(marker,!paused&&!t.caution);
+    set(marker,marker.hidden?'':t.holding?'前往 · '+next.label:
+      t.near?'请核对目的地 · '+W.MapCP.nav.title(s.to):
       Math.max(1,Math.round(next.d-t.progress))+' 米后 · '+next.label);
-    marker.hidden=paused;
-    document.querySelector('[data-act="navArrive"]').hidden=paused||!t.near;
+    show(document.querySelector('[data-act="navArrive"]'),live&&!!t.near);
     const left=Math.max(0,r.dist-t.progress);
-    set(document.querySelector('#page .summary strong'),paused?'—':String(Math.round(left)));
-    set(document.querySelector('#page .summary span'),paused?'':t.near?'目的地附近':'约 '+Math.max(1,Math.ceil(left/66))+' 分钟');
+    set(document.querySelector('#page .summary strong'),live?String(Math.round(left)):'—');
+    set(document.querySelector('#page .summary span'),!live?'':t.near?'目的地附近':'约 '+Math.max(1,Math.ceil(left/66))+' 分钟');
     const stops=document.querySelector('#page .steps');
     if(stops)stops.hidden=['restricted','unroutable','outside'].includes(t.reason);
     document.querySelectorAll('#page .stop').forEach((el,i)=>{
-      const done=!paused&&r.stops[i].d<=t.progress;
+      const done=live&&r.stops[i].d<=t.progress;
       el.classList.toggle('passed',done);
-      const on=!paused&&current===i;
+      const on=live&&current===i;
       el.classList.toggle('nextStop',on);
       if(on)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
     });
@@ -104,10 +110,11 @@
     if(loc?.arrival)return null;
     if(loc?.on){
       if(!t?.p)return null;
-      const point=t.p,uncertain=!!(t.paused||t.lost||!loc.hasSignal||t.source==='manual');
-      if(!t.paused&&Number.isFinite(t.heading))
+      const point=t.p,uncertain=!!(t.paused||t.holding||t.lost||!loc.hasSignal||t.source==='manual');
+      const measured=t.headingSource==='course'||t.headingSource==='compass';
+      if(!t.paused&&Number.isFinite(t.heading)&&(!t.holding||measured))
         return {point,kind:t.headingSource==='course'?'course':'compass',angle:t.heading,uncertain};
-      const angle=!t.paused&&loc.guiding?ahead(t.route,t.progress):null;
+      const angle=!t.paused&&!t.holding&&loc.guiding?ahead(t.route,t.progress):null;
       return {point,kind:angle===null?'fixed':'route',angle,uncertain};
     }
     if(s.mode==='plan'&&s.from?.k==='position'&&s.route?.from===s.from){

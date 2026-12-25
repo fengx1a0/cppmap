@@ -160,13 +160,15 @@ function run(options, seed) {
       if (!p.every(Number.isFinite) || (s.p && !Number.isFinite(error))) {
         throw Error(options.id + ' 在第 ' + sec + ' 秒产生了无效坐标');
       }
-      const trusted = !!(fresh && !s.paused && !s.lost && now - s.lastFix.at <= 8500);
+      // A held marker is the last known point. Keep its error as the person
+      // walks away, but never count it as a live fix or a recovery.
+      const trusted = !!(fresh && !s.paused && !s.holding && !s.lost && now - s.lastFix.at <= 8500);
       if (gap && sec >= gap[1] && recovery == null && accepted && trusted && error != null && error <= 10) {
         recovery = sec - gap[1];
       }
       trace.push({ sec, moving, truth: p, targetDistance, raw, accepted, estimate: lastP ?? null, error,
         wrongHall: s.p ? M.hallAt(...p) !== M.hallAt(...s.p) : null, trusted, source: s.source,
-        paused: s.paused, reason: s.reason, near: s.near, gap: inGap });
+        paused: s.paused, holding: s.holding, caution: s.caution, reason: s.reason, near: s.near, gap: inGap });
     }
     if (s.arrived) break; // 页面也会结束导航。结束后的秒数单列，不能伪造定位。
   }
@@ -184,7 +186,9 @@ function summarize(trace) {
   return { samples: trace.length, missing: trace.length - errors.length,
     fixes: trace.filter(q => q.raw).length, accepted: trace.filter(q => q.accepted).length,
     wrongHall: trace.filter(q => q.wrongHall).length,
-    trustedPct: pct(q => q.trusted), usable10Pct: pct(q => !q.paused && q.error != null && q.error <= 10),
+    trustedPct: pct(q => q.trusted),
+    usable10Pct: pct(q => !q.paused && !q.holding && q.error != null && q.error <= 10),
+    holdingPct: pct(q => q.holding), cautionPct: pct(q => q.caution),
     pausedPct: pct(q => q.paused), pauses, median: quantile(.5), p95: quantile(.95), max: quantile(1) };
 }
 

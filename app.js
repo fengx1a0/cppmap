@@ -161,7 +161,7 @@ function locationControls(){
  if(range.textContent!==caption)range.textContent=caption;
  if(caption){
   const t=loc.track,heading=navUi.directionLabel(loc);
-  range.classList.toggle('estimated',!loc.hasSignal||t.lost);
+  range.classList.toggle('estimated',!loc.hasSignal||t.lost||!!t.holding);
   range.setAttribute('aria-label',caption+(heading?' · '+heading:''));
  }
  out.hidden=!active&&!(loc.guiding&&folded);
@@ -215,8 +215,8 @@ function locationUpdate(change){
    const before=panel.offsetHeight;
    navUi.update(s);
    const origin=page.querySelector('[data-act="from"] b');
-   if(origin&&t.p&&!t.paused){
-    const text='当前位置 · '+M.nav.location(...t.p);
+   if(origin&&t.p&&(!t.paused||t.holding)){
+    const text=(t.holding?'上次位置 · ':'当前位置 · ')+M.nav.location(...t.p);
     if(origin.textContent!==text)origin.textContent=text;
    }
    if(before!==panel.offsetHeight)layout();

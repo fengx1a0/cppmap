@@ -10,6 +10,9 @@
   const delta = (a, b) => wrap(a - b + 180) - 180;
   const gain = (dt, tau) => 1 - exp(-dt / tau);
   const rad = Math.PI / 180;
+  // 脚本派发的 Event 自带构造时间。回放另有时钟，只有显式提供的采样时间可用。
+  const sourceStamp = event => event?.isTrusted === false && !Object.hasOwn(event, 'timeStamp')
+    ? undefined : event?.timeStamp;
 
   function projectedTop(beta, gamma, angle) {
     if (!finite(beta) || !finite(gamma) || abs(beta) > 180 || abs(gamma) > 90) return null;
@@ -32,20 +35,24 @@
   }
 
   function create() {
-    let bearing, quality, readingAt, screen, pending, absolute;
+    let bearing, quality, readingAt, screen, pending, absolute, orientationStamp, orientationOrigin;
     let source, sampleAt, axis, xPower, yPower, zPower, fast, smooth, baseline, activity;
     let rotation, rapid, intensity, swinging, vertical, level, third, fourth, drift, bias;
     let high, peakAt, riseAt, lastPeak, period, steady;
     let stride = .68;
     let gyroAt, gyroSince, turnBudget, lastNonzero, reference, quietSince;
+    let facing, arc, stepAt, stepBearing, stillAt, motionStamp, stampOrigin, previousRate;
 
+    function clearArc() {
+      facing = arc = stepBearing = stillAt = motionStamp = stampOrigin = previousRate = null;
+    }
     function clearTurn() {
+      clearArc();
       gyroAt = gyroSince = lastNonzero = reference = null;
       turnBudget = 0;
     }
-    // Only use a continuous, responsive gyroscope as a cross-check. Absolute
-    // three-axis speed bounds the turn without depending on axis conventions.
-    // Never integrate it into a position, a compass zero or a long-lived yaw.
+    // Three-axis speed only bounds possible compass changes. It cannot
+    // distinguish turning from swinging and is never used to infer a turn.
     function noteTurn(spin, speed, now) {
       if (!spin || ![spin.alpha, spin.beta, spin.gamma].every(finite)) {
         if (gyroAt !== null) clearTurn();
@@ -75,6 +82,83 @@
       return false;
     }
 
+    // 浏览器事件时钟与回调使用的绝对时间起点不同。排除延迟送达的一批旧帧。
+    function timely(now, stamp) {
+      return stamp === undefined || (finite(stamp) && stamp >= 0 &&
+        (stampOrigin === null || abs(now - stamp - stampOrigin) <= 150));
+    }
+
+    // 绝对方向独立判重。源时刻同时控制安卓的确认间隔和罗盘过期时间。
+    function orientationTime(event, now) {
+      const stamp = sourceStamp(event);
+      if (stamp === undefined) return now;
+      if (!finite(stamp) || stamp < 0 || (orientationStamp !== null && stamp <= orientationStamp)) return null;
+      const origin = stamp >= 1e12 ? 0 : event.isTrusted && finite(window.performance?.timeOrigin)
+        ? window.performance.timeOrigin : orientationOrigin ?? stampOrigin ?? (now - stamp);
+      const at = origin + stamp;
+      if (abs(now - at) > 150 || (readingAt !== null && at < readingAt)) return null;
+      orientationStamp = stamp;
+      orientationOrigin = origin;
+      return min(now, at);
+    }
+
+    // 转前必须有一段可信绝对方向。罗盘短暂失效不续期，也不妨碍正在进行的转动。
+    function noteFacing(now, receivedAt) {
+      if (heading(now).confidence < .52) return;
+      if (still(receivedAt)) stillAt = now;
+      if (arc && now - arc.at >= 300 && abs(delta(bearing, arc.from)) < 120) arc = null;
+      const stable = facing && now - facing.at <= 600 && abs(delta(bearing, facing.value)) <= 12;
+      facing = { value: bearing, at: now, since: stable ? facing.since : now };
+    }
+
+    // DeviceMotion.rotationRate 的 alpha/beta/gamma 分别绕设备的 x/y/z 轴。
+    // 只积短时、有符号的重力轴分量。两平台重力符号可能相反，故不猜左右或绝对北向。
+    function traceTurn(now, event, speed, x, y, z, g, linear) {
+      const stamp = sourceStamp(event), spin = event.rotationRate, a = event.acceleration;
+      if (!timely(now, stamp) || (motionStamp != null &&
+          (stamp === undefined || stamp <= motionStamp || stamp - motionStamp > 150))) return clearArc();
+      const dt = motionStamp == null ? now - sampleAt : stamp - motionStamp;
+      motionStamp = stamp;
+      if (stamp !== undefined && stampOrigin === null) stampOrigin = now - stamp;
+      if (abs(g - 9.80665) > (linear ? 1.2 : 3.8) || abs(z) < .8 * g || speed > 330 ||
+          (linear && hypot(a.x, a.y, a.z) > 6)) return clearArc();
+      const rate = (spin.alpha * x + spin.beta * y + spin.gamma * z) / g;
+      // 竖起手机、翻腕、横向猛甩都使本段失效。
+      if (speed * speed - rate * rate > 70 * 70) return clearArc();
+      const change = previousRate === null ? 0 : (previousRate + rate) * dt / 2000;
+      previousRate = rate;
+      if (!arc) {
+        if (abs(rate) < 38 || now - gyroSince < 300 || stepAt === null ||
+            !facing || now < facing.at || now - facing.at > 1200 || facing.at - facing.since < 160) return;
+        // 停步后转身，须在转前仍然静止且朝向与上次确认迈步时相符。
+        if (now - stepAt > 1500 && (now - stepAt > 30000 || stepBearing === null ||
+            stillAt === null || now - stillAt > 600 || abs(delta(stepBearing, facing.value)) > 25)) return;
+        arc = { from: facing.value, start: sampleAt, at: now, x: x/g, y: y/g, z: z/g,
+          sign: Math.sign(rate), net: 0, peak: 0, end: null };
+        facing = null;
+      }
+      if ((arc.x * x + arc.y * y + arc.z * z) < .92 * g || still(now)) return clearArc();
+      arc.net += arc.sign * change;
+      if (arc.end !== null) {
+        // 转完后只检查有没有再次转开。后续步伐和零星抖动都不延长证据期限。
+        if (now - arc.at > 5000 || abs(arc.net - arc.end) > 20) arc = null;
+        return;
+      }
+      arc.peak = max(arc.peak, arc.net);
+      if (arc.peak - arc.net > 18 || arc.net > 215 || arc.at - arc.start > 3000) return clearArc();
+      if (arc.sign * rate >= 30) arc.at = now;
+      if (now - arc.at < 300) return;
+      if (arc.at - arc.start < 500 || arc.net < 145) arc = null;
+      else arc.end = arc.net;
+    }
+
+    function turn(now) {
+      if (!arc || arc.end === null || !finite(now) || now < gyroAt || now - gyroAt > 130 ||
+          now - arc.at > 5000 || stepAt <= arc.at || now - stepAt > 1350 || !steady ||
+          swinging || rotation > 45) return null;
+      return { angle: min(arc.end, 360 - arc.end), at: arc.at, reverse: true };
+    }
+
     function stop() {
       clearTurn();
       quietSince = null;
@@ -83,32 +167,45 @@
       rotation = rapid = intensity = vertical = third = fourth = drift = bias = 0;
       level = 1;
       swinging = steady = false;
-      lastPeak = sampleAt = null;
+      lastPeak = sampleAt = stepAt = null;
     }
 
-    function clearHeading() {
+    function dropHeading() {
       reference = null;
       pending = absolute = bearing = readingAt = null;
       quality = 0;
     }
 
+    function clearHeading() {
+      clearArc();
+      dropHeading();
+    }
+
     function reset() {
       stop();
-      screen = null;
+      screen = orientationStamp = orientationOrigin = null;
       clearHeading();
     }
     reset();
 
     // Safari 给出设备顶部相对磁北的方向。普通 alpha 可能仅相对启动时的方向。
-    function orientation(event, now, angle = 0) {
-      if (!finite(now)) return;
+    function orientation(event, receivedAt, angle = 0) {
+      if (!finite(receivedAt)) return;
       const compass = event?.webkitCompassHeading, accuracy = event?.webkitCompassAccuracy;
+      // Android 的并发相对角不占用同一时刻的绝对读数。
+      if (!finite(compass) && event?.absolute !== true) {
+        if (!absolute) dropHeading();
+        return;
+      }
+      const now = orientationTime(event, receivedAt);
+      if (now === null) return;
       const rotation = finite(angle) ? wrap(angle) : 0;
       const dt = now - readingAt;
+      if (rotation !== screen || dt < 0) clearArc();
       let target, score;
       if (finite(compass)) {
         if (compass < 0 || compass > 360 ||
-            (accuracy != null && (!finite(accuracy) || accuracy < 0 || accuracy > 50))) return clearHeading();
+            (accuracy != null && (!finite(accuracy) || accuracy < 0 || accuracy > 50))) return dropHeading();
         absolute = null;
         score = finite(accuracy) ? min(.95, 1 - accuracy / 55) : .4;
         // Horizontal projection matters on a tilted phone in landscape.
@@ -123,13 +220,8 @@
           if (finite(tilt)) score *= min(1, max(0, (85 - abs(tilt)) / 25));
         }
       } else {
-        // Android 可同时派发相对和绝对事件。相对事件不能覆盖或续期绝对读数。
-        if (event?.absolute !== true) {
-          if (!absolute) clearHeading();
-          return;
-        }
         const sample = absoluteDirection(event, rotation);
-        if (!sample) return clearHeading();
+        if (!sample) return dropHeading();
         ({ target, score } = sample);
         // 没有精度字段，需四次相近读数。确认间隔至少 80 ms，避免两类事件重复计入。
         if (score < .52) absolute = null;
@@ -143,7 +235,7 @@
         }
         if (!absolute || absolute.count < 4) score = min(score, .4);
       }
-      if (inconsistentTurn(target, now, rotation)) {
+      if (inconsistentTurn(target, receivedAt, rotation)) {
         quality = min(quality,.12);
         absolute = pending = null;
         return;
@@ -171,6 +263,7 @@
       }
       pending = null;
       readingAt = now;
+      noteFacing(now, receivedAt);
     }
 
     function heading(now) {
@@ -231,13 +324,17 @@
       }
       // 低通会削弱快速振动，接近步行频率上限时收紧持续振幅限制。
       if (period < 450 && intensity > 2.5) return null;
-      return { meters: max(.38, min(.92, stride + adjustment())), ...heading(now), at: now };
+      const sample = heading(now);
+      stepAt = peakAt;
+      stepBearing = sample.confidence >= .52 ? sample.heading : null;
+      return { meters: max(.38, min(.92, stride + adjustment())), ...sample, at: now };
     }
 
     function motion(event, now) {
       if (!finite(now)) return null;
       const total = event?.accelerationIncludingGravity, a = event?.acceleration, spin = event?.rotationRate;
       const linear = vector(a), gravity = vector(total) && (total.x !== 0 || total.y !== 0 || total.z !== 0);
+      if (!gravity) clearArc();
       if (!linear && !gravity) return null;
       const mode = gravity ? 'total' : 'linear';
       const dt = now - sampleAt;
@@ -258,10 +355,12 @@
         signal = hypot(total.x, total.y, total.z) - 9.80665;
         if (abs(signal)>.26 || speed>18 || (linear && hypot(a.x,a.y,a.z)>.42)) quietSince=null;
         else if (quietSince===null) quietSince=now;
+        const x = linear ? total.x - a.x : total.x, y = linear ? total.y - a.y : total.y;
+        const z = linear ? total.z - a.z : total.z;
+        const g = linear ? hypot(x, y, z) : signal + 9.80665;
+        if (gyroAt === now) traceTurn(now, event, speed, x, y, z, g, linear);
         // iOS 通常同时给出两组向量，可在重力轴上投影，排除手机的左右晃动。
         if (linear) {
-          const x = total.x - a.x, y = total.y - a.y, z = total.z - a.z;
-          const g = hypot(x, y, z);
           if (abs(g - 9.80665) < .45) {
             const along = (a.x * x + a.y * y + a.z * z) / g;
             level += k * (abs(z) / g - level);
@@ -316,7 +415,7 @@
       }
       return null;
     }
-    return { motion, orientation, heading, still, calibrate, clearHeading, reset };
+    return { motion, orientation, heading, turn, still, calibrate, clearHeading, reset };
   }
 
   window.CPMotion = { create };

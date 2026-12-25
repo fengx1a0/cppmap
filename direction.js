@@ -39,11 +39,11 @@
   }
 
   function create(geo, nav) {
-    let history = [], course = null, pending = null, suspect = null, lastAt = -Infinity;
+    let history = [], course = null, pending = null, suspect = null, lastAt = -Infinity, turnAt = -Infinity;
     const compass = sample => sample?.confidence >= .52 && finite(sample.heading) &&
       sample.heading >= 0 && sample.heading <= 360 ? geo.magneticBearing(sample.heading) : null;
     function reset() {
-      history = []; course = pending = suspect = null; lastAt = -Infinity;
+      history = []; course = pending = suspect = null; lastAt = turnAt = -Infinity;
     }
     // Call only after CPTracker accepts the position. This short-lived trail
     // never leaves the active page, even when a single fix is remembered.
@@ -134,14 +134,26 @@
       if (!h) return step.confidence >= .52 ? {...step, heading:null, confidence:0} : step;
       if (h.kind !== 'course' || h.confidence < .52) return step;
       // CPTracker.step receives a magnetic bearing, including in the replay.
-      return {...step, heading:wrap(geo.toTrue(h.angle) - geo.declination), confidence:h.confidence};
+      return {...step, heading:wrap(geo.toTrue(h.angle) - geo.declination),
+        headingAt:course.at, confidence:h.confidence};
     }
     // A rotated screen changes which edge the compass describes.
     function rotate() {
       suspect = null;
       if (course) course.reference = null;
     }
-    return {fix, read, correctStep, rotate, reset};
+    // A previously valid platform course can outlive a short U-turn. A
+    // confirmed turn invalidates pre-turn evidence without creating a bearing.
+    function turned(at) {
+      if(!finite(at) || at<=turnAt)return;
+      turnAt=at;
+      if(course && course.at<=at)course=null;
+      if(pending && pending.at<=at)pending=null;
+      if(suspect && suspect.at<=at)suspect=null;
+      history=history.filter(entry=>entry.at>at);
+      lastAt=max(lastAt,at);
+    }
+    return {fix, read, correctStep, rotate, turned, reset};
   }
   W.CPDirection = {create};
 })(window);

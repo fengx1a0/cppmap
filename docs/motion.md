@@ -7,6 +7,7 @@
 | `orientation(event, now, angle)` | 传入 `deviceorientation` 或 `deviceorientationabsolute` 和当前屏幕角度。优先取 `screen.orientation?.angle ?? window.orientation ?? 0` |
 | `heading(now)` | 返回 `{heading, confidence}`。前者为屏幕上沿相对磁北顺时针的度数，缺失为 `null`。后者为 0 至 1 的设备朝向权重，不代表步数可靠性或定位精度 |
 | `motion(event, now)` | 传入 `devicemotion`。确认一次落步时返回 `{meters, heading, confidence, at}`，其中 `at` 是确认时刻。其他情况返回 `null` |
+| `turn(now)` | 返回经连续步伐复核的短时相对转向证据 `{angle, at, reverse}`，不满足条件时为 `null` |
 | `calibrate(metersPerStep)` | 只应用可靠定位段的平均步长。接收 0.36 至 0.98 米，扣除当时步频的影响，以 25% 权重更新基准 |
 | `still(now)` | 持续平稳的重力数据可在缺少速度时辅助判断静止。缺失回调时失效 |
 | `clearHeading()` | 屏幕旋转时只清理未来会错位的朝向，保留步态 |
@@ -28,6 +29,8 @@
 - 两类罗盘都按短弧处理跨北向和跳点，超过 0.6 秒逐渐降权，满 2 秒失效。持续转动时降低权重，持续摆动时权重上限为 0.15。磁偏角由[地图配准模块](positioning.md)统一处理。将手机自然握在身前、屏幕上沿朝行进方向有助于辨向。
 
 - [角速度](https://developer.mozilla.org/en-US/docs/Web/API/DeviceMotionEvent/rotationRate)可用时，短时核对手机是否确实发生了足以解释磁罗盘跳变的转动。只有连续、有响应的记录才启用。三轴转速模长只用于这个检查和摆动过滤。对无法解释的突变降权，最多等待约 3.5 秒。持续磁干扰、缓慢偏转或运动数据缺失时仍可能出错。
+- [设备运动规范](https://www.w3.org/TR/orientation-event/#devicemotioneventrotationrate)定义的三轴角速度还可用于短时转向核对。将有符号的转速投影到重力轴上，只取转前朝向稳定、姿态接近持平、转动连贯且转后继续迈步的片段。约 0.5 至 3 秒内转过约 145° 至 215°、随后稳定至少 0.3 秒，才产生反向证据。方向符号受设备坐标约定影响，因此只识别相对反转，不从陀螺仪单独推算绝对北向。
+- 只在转动结束后最多 5 秒内使用这条证据。旋转屏幕、信号断流、角速度反复摆动、加速冲击或重新取得原方向会使证据失效。绝对方向的重复、倒序和过期采样不能延长有效期。拿着手机独自转半圈后继续走，仍可能被误认为人也转身。
 - [方向融合](heading.md)把可信罗盘转换到馆图坐标，再与设备航向和未吸附的多笔位置核对。屏幕旋转保留步频。强制校准期间继续计步。暂停、系统切换和退出会清空短期航向。
 
 ## 复验记录

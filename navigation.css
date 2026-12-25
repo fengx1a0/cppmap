@@ -40,6 +40,9 @@
 #app #toaster.calibration{min-width:0;padding:9px 16px;border-radius:12px;font-weight:650}
 .navNextLine{display:flex;align-items:center;justify-content:space-between}
 #navNext{min-width:0;overflow-wrap:anywhere;margin:4px 5px 8px;font-size:14px;font-weight:650;color:#155d80}
+#navCaution{display:flex;align-items:center;gap:4px;padding:2px 6px;margin:2px 5px 6px;border-radius:8px;font-size:14px;font-weight:600;color:#874908;background:#fff3d9}
+#navCaution .ico{width:16px;height:16px}
+#app.landscape #navCaution{padding-inline:4px;margin-inline:0}
 .navNextLine .mini{color:#10674c;background:#e5f7ef;margin:1px 4px 6px 6px}
 #app.landscape .navigating .summary span,#app.tinyWish .navigating .summary span{margin-left:7px;font-size:12px}
 #app.landscape .navForce,#app.tinyWish .navForce{padding-inline:7px;min-height:34px}
@@ -53,7 +56,7 @@
 #app .navigating .pair{margin-top:5px}
 #app .navConsent{font-size:12px;line-height:1.55;margin:6px 6px;color:#566c76}
 #app .navigating .btnrow button{min-width:0;white-space:nowrap}
-#app.largeText #page :is(#navNext,.navConsent){font-size:15px}
+#app.largeText #page :is(#navNext,#navCaution,.navConsent){font-size:15px}
 #app .mapCredit{font-size:12px;color:#516e7b}
 #app .mapCredit a{color:#17557d;text-underline-offset:3px}
 #app .navArrived{margin:4px 5px 10px;background:#e8f6ef;border-radius:12px;color:#116345;padding:12px;font-size:14px;font-weight:700}

@@ -81,31 +81,112 @@
     return closest;
   }
 
+  // Only a sequence of actual steps can open the inline notice. Neither a
+  // connectivity change nor phone rotations on their own count as movement.
+  function walkingNotice(state) {
+    let reliableAt=0, lastStep=0, count=0, candidate, leg, changes=[];
+    let consumed=false, quietUntil=0, blindSince=0, alignedSince=0;
+    function clearWalk() {
+      count=blindSince=alignedSince=lastStep=0;
+      changes=[];leg=candidate=null;
+      state.caution=false;
+    }
+    function reset(now) {
+      clearWalk();
+      consumed=false;reliableAt=now;
+    }
+    function sample(at, bearing, diff) {
+      if(at-lastStep>3000)clearWalk();
+      lastStep=at;count++;
+      if(bearing===null) {
+        candidate=null;alignedSince=0;
+        if(!blindSince)blindSince=at;
+        return;
+      }
+      if(diff<=55 || diff>=145) {
+        if(!alignedSince || !candidate || abs(delta(bearing,candidate.angle))>26)alignedSince=at;
+        if(at-alignedSince>=4000 && !state.holding)state.caution=false;
+      } else alignedSince=0;
+      // Wait for a coherent new leg, not just a single frame of a swing.
+      if(!candidate || at-candidate.at>1800 || abs(delta(bearing,candidate.angle))>26) {
+        candidate={start:at,at,angle:bearing,n:1};
+        return;
+      }
+      candidate.angle+=delta(bearing,candidate.angle)/++candidate.n;
+      candidate.at=at;
+      if(candidate.n<3 || at-candidate.start<800)return;
+      blindSince=0;
+      const next=candidate.angle;
+      if(leg!=null && abs(delta(next,leg))>=60) {
+        changes.push({at,conflict:diff>68,angle:abs(delta(next,leg))});
+        if(changes.length>8)changes.shift();
+      }
+      leg=next;
+    }
+    function check(now) {
+      if(!state.running||!state.p||state.arrived||state.near||
+          (state.paused && state.reason!=='direction')||now-lastStep>6000) {
+        clearWalk();return;
+      }
+      if(consumed||now<quietUntil||now-reliableAt<20000||!lastStep||now-lastStep>2000||count<12)return;
+      const turns=changes.filter(e=>now-e.at<=24000);
+      const latest=turns[turns.length-1];
+      const repeated=turns.length>=3 && latest.at-turns[0].at>=6000 &&
+        turns.reduce((sum,turn)=>sum+turn.angle,0)>=240 &&
+        now-latest.at<=7000 && turns.filter(e=>e.conflict).length>=2;
+      const missing=state.holding && blindSince && now-blindSince>=12000;
+      if(!repeated&&!missing)return;
+      state.caution=true;
+      consumed=true;
+      quietUntil=now+60000;
+    }
+    return {sample,check,reset,clearWalk};
+  }
+
   // All times are wall clock milliseconds, including the platform timestamp.
   function create(M, K, geo) {
     const nav = M.nav;
     const state = {
       running:false, route:null, p:null, progress:0, heading:null,
       source:'waiting', radius:0, lastFix:null, measuredAt:0, reason:'',
-      arrived:false, near:false, lost:false, paused:false, uncertain:false
+      arrived:false, near:false, lost:false, paused:false, uncertain:false,
+      holding:false, caution:false
     };
+    const notice=walkingNotice(state);
     let anchorAt = 0, lastReading = 0, lastStep = 0, walked = 0, stepCount = 0;
     let jump = null, arrival = null, forwardSteps = 0, reverseSteps = 0, mismatch = 0;
     let strideAnchor = null, stride = null, originalDistance=0;
     let initialRadius = 0, manualBase = false, selectedRoute = null, stillAccuracy = 0;
+    let heldSince=0, unplaced=0, confirmedSign=0, confirmedAt=0;
+    let gyroAt=0, gyroSign=0, gyroSteps=0, blindMeters=0, requireDirection=false;
 
     function resetCourse() {
       forwardSteps = reverseSteps = mismatch = 0;
     }
-    function anchor(p, now, radius, source) {
+    function resetTurn() {
+      confirmedSign=confirmedAt=gyroAt=gyroSign=gyroSteps=0;
+    }
+    function breakSequence() {
+      if(lastStep)requireDirection=true;
+      resetCourse();resetTurn();notice.clearWalk();
+      strideAnchor=arrival=null;
+    }
+    function freshWalk(now) {
+      breakSequence();notice.reset(now);
+      lastStep=heldSince=unplaced=blindMeters=0;
+      state.holding=requireDirection=false;
+    }
+    function anchor(p, now, radius, source, trusted=true) {
       manualBase=source==='manual';
       anchorAt = now; initialRadius = radius; walked = 0;
-      if (source !== 'gps') resetCourse();
+      if (source !== 'gps') freshWalk(now);
+      heldSince=unplaced=0;
+      if(trusted){blindMeters=0;requireDirection=false}
       Object.assign(state, {p:p.slice(0, 2), measuredAt:now, radius, source, lost:false,
-        paused:false, uncertain:false, reason:'', near:false});
+        paused:false, uncertain:false, holding:false, reason:'', near:false});
     }
     function useRoute(route, now) {
-      resetCourse();jump=null;
+      freshWalk(now);jump=null;
       selectedRoute=route;
       state.route=route;state.progress=0;state.arrived=false;state.near=false;
       originalDistance=route?route.dist:0;
@@ -178,7 +259,7 @@
         state.paused=true;
         return;
       }
-      state.route=route;state.progress=0;
+      freshWalk(now);state.route=route;state.progress=0;
     }
     function lose(reason) {
       state.lost=true;
@@ -187,13 +268,14 @@
       arrival=null;
     }
     function pause(reason) {
-      resetCourse();
+      breakSequence();
+      state.holding=false;
       lose(reason);
       state.paused=true;state.reason=reason;state.heading=null;state.near=false;
       strideAnchor=jump=null;
     }
     function revoke(){
-      resetCourse();
+      freshWalk(0);
       // Drop the position and any automatically rerouted path derived from
       // it. An explicitly confirmed landmark may still support step counting.
       jump=arrival=strideAnchor=stride=state.lastFix=null;
@@ -217,6 +299,9 @@
       if(!raw.every(finite)){arrival=null;return false}
       const acc=c.accuracy;
       lastReading=at;
+      // A callback queued before the restart cannot locate this new leg.
+      if(state.holding && (at<heldSince || lastStep-at>1200))return false;
+      if(state.holding && acc>15){lose('weak');return false}
       if (acc>35 || (state.p && acc>20 && (manualBase ||
           (state.lastFix && now-state.lastFix.at<90000)))) {
         lose('weak');return false;
@@ -248,7 +333,7 @@
       // Step evidence can span several high-frequency watch callbacks.
       // A lone fix must not undo a walk or choose a different aisle. Let
       // precise observations take over again after a break in the walk.
-      const recent=state.running && !state.paused && state.p && now-lastStep<=2500 &&
+      const recent=state.running && !state.paused && !state.holding && state.p && now-lastStep<=2500 &&
         (at-anchorAt<=8500 || (acc>10 && state.lastFix && at-state.lastFix.at<=45000));
       const direction=recent && forwardSteps>=2 ? 1 : recent && reverseSteps>=3 ? -1 : 0;
       const moving=recent && (direction!==0 || walked>=1);
@@ -281,7 +366,7 @@
       // Two consecutive explicit stops and no intervening steps allow more
       // jitter than a missing speed. A better fix, a new zone or resumed
       // movement must be able to release the hold immediately.
-      const continuous=old&&!acrossWall&&!state.lost&&!state.paused&&
+      const continuous=old&&!acrossWall&&!state.lost&&!state.paused&&!state.holding&&
         at-anchorAt<=8500&&K.zoneAt(...old)===K.zoneAt(...p);
       const hold=quiet&&stillAccuracy&&acc>=stillAccuracy*.6
         ?min(18,1.5*min(acc,stillAccuracy)):min(3,acc*.55);
@@ -294,7 +379,9 @@
       // observations agree on the same unobstructed part of the route.
       // A fresh start, turn across a wall or recovery always uses the fix.
       if(continuous && !settled && !conflict && direction && acc<=20 && d<=min(18,acc*1.5)){
-        const gain=acc>10 ? .2 : clamp(3/acc,.22,.6);
+        // Vary the gain continuously with accuracy and age. A fresh, precise
+        // measurement has more influence than a delayed indoor observation.
+        const gain=clamp(1/(1+(acc/5)**1.5),.14,.6)*clamp(1-(now-at)/6000,.4,1);
         const change=gain*(projection.d-state.progress);
         const correction=acc>10 && direction*change<-.2 ? -.2*direction : change;
         const adjusted=along(state.route,state.progress+correction);
@@ -302,8 +389,11 @@
           nav.straight(p,adjusted,.21)&&nav.validLeg(old,adjusted)&&
           nav.straight(old,adjusted,.21))position=adjusted;
       }
-      anchor(position,at,quality,'gps');
+      if(state.holding || state.paused || conflict || acrossWall || d>12 || now-confirmedAt>30000)
+        resetTurn();
+      anchor(position,at,quality,'gps',acc<=15);
       if(!settled || first)match(state.p,now,first);
+      if(!state.paused && acc<=15)notice.reset(min(now,at));
       if (acc<=6 && state.running && state.route) {
         const a=strideAnchor;
         if (!a || at-a.at>55000 || a.route!==state.route || state.progress<a.d-3)
@@ -333,52 +423,113 @@
       return true;
     }
     function finish() {
+      freshWalk(0);
       state.arrived=true;state.running=false;state.paused=false;state.reason='';
       state.near=false;
       if(state.route)state.progress=state.route.dist;
     }
     function tick(now) {
+      notice.check(now);
       if (state.p && !state.lost && now-anchorAt>8500)lose('timeout');
       if (arrival && now-arrival>8500)arrival=null;
-      if (!state.p || state.paused) return;
-      if (now-anchorAt>300000 || (state.source==='last'&&now-anchorAt>45000) ||
-          (state.source==='steps'&&now-lastStep>45000)) pause('stale');
+      if (!state.p || (state.paused && state.reason!=='direction')) return;
+      if (now-anchorAt>300000 || (state.source==='last'&&!state.holding&&now-anchorAt>45000) ||
+          ((state.source==='steps'||state.holding)&&now-lastStep>45000)) pause('stale');
+    }
+    // A half-turn is relative evidence, never a compass. Confirm it with
+    // consecutive walking samples, and use only a recent known travel sign.
+    function relativeSign(event, bearing, gap) {
+      const turn=event.turn, now=event.at;
+      if(bearing!==null) {
+        gyroSign=gyroSteps=0;
+        if(turn && finite(turn.at) && turn.at<=now)gyroAt=max(gyroAt,turn.at);
+        return 0;
+      }
+      const valid=turn?.reverse===true && finite(turn.angle) && turn.angle>=145 && turn.angle<=180 &&
+        finite(turn.at) && turn.at<=now && now-turn.at<=5000;
+      if(!valid || turn.at<gyroAt) {
+        if(gyroSteps>0)requireDirection=true;
+        gyroSign=gyroSteps=0;
+        return 0;
+      }
+      if(turn.at>gyroAt){
+        gyroAt=turn.at;gyroSteps=0;
+        gyroSign=confirmedSign && turn.at>confirmedAt && now-confirmedAt<=30000 ? -confirmedSign : 0;
+      }
+      requireDirection=true;
+      gyroSteps=gap>1800?1:gyroSteps+1;
+      return gyroSteps>=2?gyroSign:0;
+    }
+    function hold(at, meters) {
+      if(!state.holding)heldSince=at;
+      state.holding=state.uncertain=true;
+      state.near=false;
+      strideAnchor=arrival=null;
+      // Continue to count real movement. Do not invent a direction or dump
+      // deferred steps into a new aisle once the sensors recover.
+      unplaced+=meters;
+      state.radius=hypot(initialRadius,4+walked*.19)+unplaced;
+      if(unplaced+walked>160)pause('drift');
+      return false;
     }
     function step(event) {
       const r=state.route;
       if(!event || !finite(event.at)||!finite(event.meters)||event.meters<.2||event.meters>1.4||
-         event.at<=lastStep||event.at<anchorAt||!r||!state.running||!state.p||state.paused)return false;
-      tick(event.at); if(state.paused)return false;
-      if(event.at-lastStep>2500)resetCourse();
+         event.at<=lastStep||event.at<anchorAt||!r||!state.running||!state.p||
+         (state.paused&&state.reason!=='direction'))return false;
+      tick(event.at); if(state.paused&&state.reason!=='direction')return false;
+      const gap=lastStep?event.at-lastStep:0;
+      const conflictBefore=reverseSteps>0 || mismatch>=2;
+      if(gap>2500)resetCourse();
       lastStep=event.at;stepCount++;
       const p=state.p, d=state.progress, m=event.meters;
       const bearing=event.confidence>=.52&&finite(event.heading)&&event.heading>=0&&event.heading<=360
         ?geo.magneticBearing(event.heading):null;
       if(bearing!==null)state.heading=bearing;
       const diff=bearing===null?0:headingDifference(r,d,bearing);
+      notice.sample(event.at,bearing,diff);
       forwardSteps=bearing!==null&&diff<=68?forwardSteps+1:0;
       reverseSteps=diff>140?reverseSteps+1:0;
       mismatch=diff>68&&diff<=140?mismatch+1:0;
       if(reverseSteps || mismatch)strideAnchor=null;
-      if(mismatch>=5){pause('direction');return false}
+      const relative=relativeSign(event,bearing,gap);
+      const observed=forwardSteps>=2?1:reverseSteps>=3?-1:0;
+      if(observed) {
+        confirmedSign=observed;
+        confirmedAt=finite(event.headingAt)&&event.headingAt<=event.at?event.headingAt:event.at;
+        requireDirection=false;blindMeters=0;
+      }
+      if(mismatch>=5) {
+        // Pause only route extrapolation, not the sensor stream. Consistent
+        // steps along the route can resume it even before a GPS callback.
+        state.paused=true;state.reason='direction';state.heading=null;
+        return hold(event.at,m);
+      }
+      if(bearing===null) {
+        blindMeters+=m;
+        if(gap>=4000 || conflictBefore || confirmedSign<0 || blindMeters>22)requireDirection=true;
+      }
+      const blind=requireDirection && !observed;
+      if(!observed && !relative && (blind || state.holding))return hold(event.at,m);
       if ((reverseSteps>0&&reverseSteps<3)||mismatch>=2)return false;
       // Constrain dead reckoning to the chosen walkable route. With no
       // reliable heading only step length is known, not which fork was taken.
-      const reverse=reverseSteps>=3;
+      const reverse=relative<0 || reverseSteps>=3;
       const to=clamp(d+(reverse?-m:m),0,r.dist);
       const q=along(r,to);
       if(!nav.validLeg(p,q)){pause('restricted');return false}
-      const radius=hypot(initialRadius,4+walked*.19);
-      if (walked+m>160 || radius>39) {pause('drift');return false}
+      const radius=hypot(initialRadius,4+walked*.19)+unplaced;
+      if (walked+unplaced+m>160 || radius>39) {pause('drift');return false}
       walked+=m;
+      heldSince=0;
       Object.assign(state,{progress:to,p:q,radius,source:'steps',measuredAt:event.at,
-        uncertain:bearing===null,near:r.dist-to<=7,
+        paused:false,holding:false,uncertain:bearing===null,near:r.dist-to<=7,
         reason:reverse?'reverse':state.reason==='anchorMismatch'?'anchorMismatch':''});
       if(!state.near)arrival=null;
       return true;
     }
     function takeStride(){const result=stride;stride=null;return result}
-    return {state, useRoute, restore, manual, atDoor, fix, lose, pause, revoke, step, tick, finish, takeStride};
+    return {state, useRoute, restore, manual, atDoor, fix, lose, pause, revoke, step, tick, finish, takeStride, breakSequence};
   }
 
   W.CPTracker={create, along, projectOnRoute, floorPoint};

@@ -276,7 +276,7 @@ function journey(s){
  const loc=s.loc||{},tracking=!!loc.guiding,arrived=!!loc.arrival;
  const a=s.from,b=s.to,r=(tracking||arrived)&&loc.track?.route||s.route;
  const current=tracking&&loc.track?.p;
- const title=current?'当前位置 · '+M.nav.location(...loc.track.p):a?M.nav.title(a):'当前位置';
+ const title=current?(loc.track.holding?'上次位置 · ':'当前位置 · ')+M.nav.location(...loc.track.p):a?M.nav.title(a):'当前位置';
  function endpoint(key,p,txt){return btn(key,'<i></i><span>'+txt+'</span><b>'+esc(key==='from'?title:p?M.nav.title(p):'选择地点或搜摊号')+'</b>','spot')}
  var pair='<div class="pair"><div>'+endpoint('from',a,'起')+endpoint('to',b,'终')+'</div>'+btn('swap',ico('swap'),'quiet',null,'互换起终点')+'</div>';
  const expanded=s.systemOpen??!loc.mobile;
@@ -313,7 +313,9 @@ function journey(s){
  const notice='<p class="routeNotice'+(notices.length?' warn':'')+'">'+esc(detail)+'</p>';
  let body=start+sm+notice+list;
  if(tracking){
-  const next='<div class="navNextLine"><div id="navNext"></div>'+btn('navArrive','确认到达','mini')+'</div>';
+  const next='<div class="navNextLine"><div id="navNext"></div>'+
+   '<div id="navCaution" role="status" hidden>'+ico('info')+'定位不稳，请留意路标</div>'+
+   btn('navArrive','确认到达','mini')+'</div>';
   body=sm+next+pair+preferences(s)+notice+list+accessLink(a?.k==='entry'?a.id:null);
  }else if(arrived){
   body='<div class="navArrived" role="status">已到 '+esc(M.nav.title(b))+' 附近，请核对现场标识。</div>'+sm+pair+notice;

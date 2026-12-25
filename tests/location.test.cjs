@@ -1594,3 +1594,56 @@ test('系统没有速度时，连续静止的重力样本抑制漂移，真实�
   p.walk();assert(p.view.track.progress>9);
   p.loc.stop();p.resources(0);
 });
+
+test('真实控制器在步行中识别半圈掉头，转前航向不能压住新方向，不靠新位置继续估算',async t=>{
+  for(const userAgent of [iphone,android]){
+    for(const dwell of [0,15000]){
+      const p=phone(t,{userAgent});
+      const ios=userAgent===iphone, geo=p.win.CPGeo;
+      p.loc.begin(route);await flush();
+      const origin=35;
+      p.fix(origin);
+      const heading=(geo.toTrue(90)-geo.declination+360)%360;
+      let before,lowest=Infinity,usedReverse=false;
+      const turningAt=p.now()+4000+dwell;
+      for(let ms=-4000-dwell;ms<=7600;ms+=20){
+        const stamp=p.now()-start;
+        const walking=ms< -dwell || ms>=0;
+        if(ms<0){
+          p.win.emit(ios?'deviceorientation':'deviceorientationabsolute',{
+            timeStamp:stamp,beta:0,gamma:0,...(ios?{webkitCompassHeading:heading,webkitCompassAccuracy:4}:
+              {alpha:360-heading,absolute:true})
+          });
+        }
+        if(ms<=0 && ms>=-1000 && ms%500===0){
+          const result=p.position(origin+4);
+          if(!dwell)Object.assign(result.coords,{heading:geo.toTrue(90),speed:1.2});
+          else Object.assign(result.coords,{heading:null,speed:0});
+          p.watches.at(-1).success(result);
+        }
+        const acceleration=walking?1.35*Math.sin(4*Math.PI*ms/1000):0;
+        p.win.emit('devicemotion',{
+          timeStamp:stamp,acceleration:{x:0,y:0,z:acceleration},
+          accelerationIncludingGravity:{x:0,y:0,z:(ios?-1:1)*9.80665+acceleration},
+          rotationRate:{alpha:0,beta:0,gamma:ms>=0&&ms<1500?120:0}
+        });
+        const state=p.view.track;
+        if(ms===0)before=state.progress;
+        if(ms>=2500)lowest=Math.min(lowest,state.progress);
+        if(ms>1800&&state.reason==='reverse')usedReverse=true;
+        assert(!state.caution);
+        p.advance(20);
+      }
+      const state=p.view.track;
+      const label=JSON.stringify({ios,dwell,before,lowest,end:state.progress,usedReverse});
+      assert(usedReverse && lowest<before-1.5,label);
+      assert(state.holding&&!state.paused,label);
+      assert.equal(state.heading,null);
+      assert.equal(state.lastFix.at,turningAt);
+      p.fix(origin-4);
+      assert(!state.holding&&!state.paused);
+      assert(Math.abs(state.progress-(origin-4))<.05);
+      p.loc.stop();p.resources(0);
+    }
+  }
+});

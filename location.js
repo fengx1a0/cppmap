@@ -225,6 +225,7 @@
         old.onreading=old.onerror=null;
         try{old.stop()}catch(_){}
       }
+      tracker?.breakSequence?.();
       resetDirection();
     }
     function release(){
@@ -245,7 +246,7 @@
     }
     function refresh(what){
       if(!view.on||suspended)return;
-      if(view.track.paused)resetDirection();
+      if(view.track.paused && view.track.reason!=='direction')resetDirection();
       if(view.track.arrived){stop({arrived:true});return}
       update(what);
     }
@@ -428,6 +429,7 @@
       const current=displayAngle()+(M.screen?.rotation||0);
       if(current===screenAngle)return false;
       if(screenAngle!==null)direction.rotate();
+      if(screenAngle!==null)tracker.breakSequence?.();
       screenAngle=current;
       detector.clearHeading();
       headingAt=0;
@@ -461,11 +463,15 @@
         resolveDirection(now,true);
       }
       if(step){
-        const t=view.track,paused=t.paused;
-        const accepted=tracker.step(direction.correctStep(step));
-        resolveDirection(now,!accepted&&!t.paused);
+        const t=view.track,paused=t.paused,holding=t.holding,caution=t.caution;
+        const turn=detector.turn?.(now);
+        if(turn)direction.turned(turn.at);
+        const corrected=direction.correctStep(step);
+        const accepted=tracker.step(turn?{...corrected,turn}:corrected);
+        const changed=paused!==t.paused || holding!==t.holding || caution!==t.caution || t.holding;
+        resolveDirection(now,!accepted&&!t.paused&&!changed);
         if(accepted)refresh('step');
-        else if(paused!==t.paused)refresh('quality');
+        else if(changed)refresh('quality');
       }
     }
     function vector(a){return a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&Number.isFinite(a.z)}
@@ -547,7 +553,8 @@
     function heartbeat(){
       if(!view.on||suspended)return;
       const now=Date.now(),t=view.track;
-      const previous=[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData,level].join();
+      const status=()=>[t.reason,t.paused,t.source,t.holding,t.caution,view.waiting,view.hasSignal,view.noMotionData,level].join();
+      const previous=status();
       view.noMotionData=view.guiding&&view.motion==='on'&&now-motionAt>7500;
       if(t.lastFix && now-t.lastFix.at>900000){keep(null);t.lastFix=null}
       tracker.tick(now);
@@ -561,7 +568,7 @@
       if(!view.on)return;
       const stale=now-Math.max(t.measuredAt,requestedAt)>180000;
       if(!view.guiding&&stale){stop();return}
-      if(previous!==[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData,level].join())refresh('quality');
+      if(previous!==status())refresh('quality');
     }
     function begin(route){
       cancelOrigin();
@@ -605,7 +612,7 @@
     // restore or a position that has since advanced by steps.
     function currentReading(now){
       const t=view.track,c=liveFix?.coords;
-      return c&&view.hasSignal&&!view.waiting&&!t.paused&&!t.lost&&t.source==='gps'&&
+      return c&&view.hasSignal&&!view.waiting&&!t.paused&&!t.holding&&!t.lost&&t.source==='gps'&&
         t.measuredAt===liveFix.timestamp&&now>=t.measuredAt&&now-t.measuredAt<refreshEvery&&
         (!Number.isFinite(c.speed)||c.speed<.35)?liveFix:null;
     }

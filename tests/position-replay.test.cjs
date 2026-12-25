@@ -91,7 +91,39 @@ test('长断讯计步会暂停，错误方向有保护，重新收到可信位�
   }
 });
 
-test('门号校准能减轻短步长偏差，估算、相邻门和摊号均不能自动确认抵达', () => {
+test('保留冻结点的累计误差，即使短时仍在真值十米内也不计为可用', () => {
+  const [row] = replay('steps');
+  const { trace } = row.runs[0];
+  const held = trace.filter(q => q.holding);
+  assert.ok(held.some(q => !q.paused && q.error <= 10));
+  assert.ok(held.every(q => !q.trusted && !q.near));
+  assert.ok(held.every(q => q.estimate && Number.isFinite(q.error)));
+  assert.ok(held.at(-1).error > held[0].error + 30);
+  assert.equal(row.max, Math.max(...trace.map(q => q.error)));
+  assert.equal(row.holdingPct, 100 * held.length / trace.length);
+  const usable = trace.filter(q => !q.paused && !q.holding && q.error != null && q.error <= 10);
+  assert.equal(row.usable10Pct, 100 * usable.length / trace.length);
+});
+
+test('走错岔路时限制无方向外推，持续缺方向后才提示，恢复位置后撤去提示', () => {
+  const [row] = replay('blind');
+  const { trace, recovery } = row.runs[0];
+  const held = trace.filter(q => q.holding);
+  assert.ok(held.length > 1 && !held[0].caution);
+  assert.ok(held.every(q => q.gap && !q.trusted));
+  for (const q of held) assert.deepEqual(q.estimate, held[0].estimate);
+  const warnings = trace.filter(q => q.caution);
+  assert.ok(warnings.length > 0 && warnings.every(q => q.sec >= 20 && q.holding));
+  assert.equal(row.cautionPct, 100 * warnings.length / trace.length);
+  assert.equal(recovery, 0);
+  const first = trace.find(q => q.sec === row.inputs.gap[1]);
+  assert.ok(first.accepted && first.trusted && !first.holding && !first.caution);
+  for (const id of ['short', 'reentry', 'long', 'wrong', 'still']) {
+    assert.equal(byId[id].cautionPct, 0, id);
+  }
+});
+
+test('离线门号对照能减轻短步长偏差，估算、相邻门和摊号均不能自动确认抵达', () => {
   const { clear, steps, doors, wing8, aisle20 } = byId;
   assert.equal(doors.runs[0].corrections, 2);
   assert.ok(doors.p95 < steps.p95);

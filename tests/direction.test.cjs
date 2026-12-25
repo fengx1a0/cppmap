@@ -133,3 +133,23 @@ test('连续方向冲突后缺一笔位置，不用刚被判定不符的罗盘�
   dir.rotate();
   assert.equal(dir.read(7200,phone).kind,'compass');
 });
+
+test('只有转身后的有效航向才能覆盖反转，较新无航向定位不能让旧航向继续生效',()=>{
+  const dir=window.CPDirection.create(geo,{validLeg:()=>true,straight:()=>true});
+  const stamp=40000;
+  function moved(t,angle) {
+    const [latitude,longitude]=geo.unproject((t-stamp)/1000,0);
+    dir.fix({timestamp:t,coords:{latitude,longitude,accuracy:4,speed:angle===null?null:1.2,
+      heading:angle===null?null:geo.toTrue(angle)}},t,{heading:null,confidence:0});
+  }
+  const absent={heading:null,confidence:0};
+  for(const i of [0,500,1000])moved(stamp+i,90);
+  const old=dir.correctStep({...absent,at:stamp+1600});
+  assert.equal(old.headingAt,stamp+1000);
+  moved(stamp+2800,null);
+  dir.turned(stamp+2480);
+  assert.equal(dir.read(stamp+3080,absent),null);
+  moved(stamp+3000,270);moved(stamp+3750,270);
+  dir.turned(stamp+2480);
+  assert(Math.abs(dir.read(stamp+3900,absent).angle-270)<.1);
+});
