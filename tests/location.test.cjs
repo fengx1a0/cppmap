@@ -46,6 +46,11 @@ function phone(t, { secure = true, userAgent = iphone, online = true, permission
       return next;
     },
     clearInterval(id) { timers.delete(id) },
+    setTimeout(fn, ms) {
+      const id = win.setInterval(() => { timers.delete(id); fn() }, ms);
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id) },
     sessionStorage: {
       getItem(key) { return cache.get(key) ?? null },
       setItem(key, value) { writes.push(value); cache.set(key, value) },
@@ -93,8 +98,8 @@ function phone(t, { secure = true, userAgent = iphone, online = true, permission
     }
     now = end;
   }
-  function position(x, accuracy = 4, timestamp = now) {
-    const [latitude, longitude] = win.CPGeo.unproject(x, 0);
+  function position(x, accuracy = 4, timestamp = now, y = 0) {
+    const [latitude, longitude] = win.CPGeo.unproject(x, y);
     return { timestamp, coords: { latitude, longitude, accuracy } };
   }
   function walk() {
@@ -570,6 +575,263 @@ function captureSamples(p){
   p.win.navigator.geolocation.getCurrentPosition=(ok,fail,options)=>requests.push({ok,fail,options});
   return requests;
 }
+
+function findOrigin(p,options){
+  const calls=[];
+  p.loc.findOrigin((point,reason)=>calls.push([point,reason]),options);
+  return calls;
+}
+
+test('未知系统可用定位规划，首个可靠点立即停表退订，导航仍需指定手机系统',t=>{
+  const p=phone(t,{userAgent:''}),samples=captureSamples(p);
+  const size=Object.keys(map.index).length;
+  assert.equal(p.watches.length,0);
+  const calls=findOrigin(p);
+  p.resources(1,0,0);
+  assert(!p.view.on&&!p.view.guiding&&!p.view.track);
+  assert.equal(samples.length,0);
+  const {enableHighAccuracy,maximumAge,timeout}=p.watches[0].options;
+  assert(enableHighAccuracy&&maximumAge===0&&timeout>0&&timeout<=8000);
+  p.fix(15,16);p.advance(1000);p.fix(800);p.advance(1000);
+  assert.deepEqual(calls,[]);assert.equal(p.writes.length,0);
+  p.fix(6,15,p.now()*1000);
+  const [[point,reason]]=calls;
+  assert.equal(reason,'');assert.equal(point.k,'position');
+  assert.equal(point.name,'当前位置 · '+map.nav.location(...point.p));
+  assert.equal(point.measuredAt,p.now());assert.equal(point.accuracy,15);
+  assert.equal(point.h,0);assert.equal(point.at,point.p);
+  assert(Math.abs(point.p[0]-6)<.01&&Math.abs(point.p[1])<.01);
+  assert.equal(Object.keys(map.index).length,size);
+  assert.equal(map.nav.route(point,'h7'),null,'当前位置也不能逆向进入 7.1 馆');
+  const r=map.nav.route(point,'east');
+  assert(r&&r.from===point);
+  assert.equal(p.loc.begin(r),false);
+  p.resources(0);
+  p.advance(20000);p.fix(28);p.fail(1);
+  assert.equal(calls.length,1);assert.equal(p.writes.length,1);
+  assert(!p.view.denied);assert.deepEqual(p.prompts,[]);
+});
+
+test('单次定位落在摊位时就近接入同馆半米网格，地点目录保持不变',t=>{
+  const p=phone(t),requests=captureSamples(p);
+  delete p.win.navigator.geolocation.watchPosition;
+  const calls=findOrigin(p),raw=map.index['贰T69'].p;
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].options.maximumAge,0);
+  requests[0].ok(p.position(raw[0],5,p.now(),raw[1]));
+  const [[point]]=calls;
+  assert.equal(point.h,2);
+  assert(!map.nav.clear(raw)&&map.nav.clear(point.p)&&map.nav.nearest(point.p));
+  assert(point.p.every(v=>Number.isInteger(v*2)));
+  assert(map.nav.validLeg(raw,point.p));
+  assert(map.nav.route(point,'hub'));
+  assert(!('id' in point));
+  requests[0].fail({code:1});p.advance(10000);
+  assert.equal(calls.length,1);assert.equal(p.cache.size,1);
+  assert.deepEqual(p.prompts,[]);p.resources(0);
+});
+
+test('规划定位在非安全环境、接口缺失、后台及同步拒绝时各返回一次明确原因',t=>{
+  for(const [reason,options] of [
+    ['upgrade',{secure:false,setup(win){win.location={protocol:'http:'}}}],
+    ['unavailable',{secure:false}],
+    ['missing',{setup(win){delete win.navigator.geolocation}}],
+    ['missing',{setup(win){win.navigator.geolocation={}}}],
+    ['hidden',{setup(win){win.document.hidden=true}}],
+    ['denied',{setup(win){
+      Object.defineProperty(win.navigator,'geolocation',{get(){throw new DOMException('blocked','SecurityError')}});
+    }}],
+    ['denied',{setup(win){
+      win.navigator.geolocation.watchPosition=()=>{throw new DOMException('blocked','NotAllowedError')};
+    }}]
+  ]){
+    const p=phone(t,options),calls=findOrigin(p);
+    p.advance(20000);
+    assert.deepEqual(calls,[[null,reason]]);
+    assert.deepEqual(p.prompts,[]);assert.equal(p.watches.length,0);p.resources(0);
+  }
+});
+
+test('规划定位限制总等待时间，弱信号、异常时间、无效坐标、场外和静默都不产生起点',t=>{
+  for(const single of [true,false]){
+    for(const [reason,reading] of [
+      ['weak',p=>p.position(3,15.01)],
+      ['weak',p=>p.position(3,0)],
+      ['weak',p=>p.position(3,NaN)],
+      ['weak',p=>p.position(3,5,(p.now()-8501)*1000)],
+      ['weak',p=>p.position(3,5,p.now()+1501)],
+      ['weak',p=>({timestamp:p.now(),coords:{accuracy:3,latitude:100,longitude:200}})],
+      ['outside',p=>p.position(800)],
+      ['timeout',null]
+    ]){
+      const p=phone(t),requests=captureSamples(p);
+      if(single)delete p.win.navigator.geolocation.watchPosition;
+      const calls=findOrigin(p),send=single?requests[0].ok:p.watches[0].success;
+      p.advance(7300);
+      if(reading)send(reading(p));
+      if(single&&reading)assert.equal(calls.length,1);
+      p.advance(700);p.resources(0);
+      send(p.position(2));p.advance(10000);
+      assert.deepEqual(calls,[[null,reason]]);
+      assert.equal(p.cache.size,0);assert.deepEqual(p.prompts,[]);
+    }
+  }
+});
+
+test('取消、换请求、开始导航、停止和页面挂起均使旧定位失效，后台返回时不自行重试',t=>{
+  for(const single of [true,false]){
+    const p=phone(t),requests=captureSamples(p);
+    if(single)delete p.win.navigator.geolocation.watchPosition;
+    for(const action of ['cancel','replace','begin','stop','hidden','pagehide']){
+      const calls=findOrigin(p);
+      const {success,error}=p.watches.at(-1)||{},request=requests.at(-1);
+      if(action==='cancel')p.loc.cancelOrigin();
+      if(action==='replace'){
+        const second=findOrigin(p);
+        if(single)requests.at(-1).fail({code:2});else p.fail(2);
+        assert.deepEqual(second,[[null,'unavailable']]);
+      }
+      if(action==='begin'){assert(p.loc.begin());p.loc.stop()}
+      if(action==='stop')p.loc.stop();
+      if(action==='hidden'){p.hide(true);p.hide(false)}
+      if(action==='pagehide'){p.win.emit('pagehide');p.win.emit('pageshow')}
+      (single?request.ok:success)(p.position(5));
+      (single?request.fail:error)({code:1});
+      p.advance(20000);p.resources(0);
+      assert.deepEqual(calls,['hidden','pagehide'].includes(action)?[[null,'hidden']]:[]);
+      assert(!p.view.denied);assert.equal(p.writes.length,0);
+    }
+    assert.deepEqual(p.prompts,[]);
+  }
+});
+
+test('同步回调也释放零号定位监听，成功后不会再处理同一请求的拒绝和超时',t=>{
+  const p=phone(t),api=p.win.navigator.geolocation,startWatch=api.watchPosition;
+  api.watchPosition=(ok,fail,options)=>{
+    const id=startWatch(ok,fail,options);
+    ok(p.position(5));fail({code:1});
+    return id;
+  };
+  const calls=findOrigin(p);
+  p.resources(0);p.advance(10000);
+  assert.equal(calls.length,1);assert.equal(calls[0][0].k,'position');
+  assert(!p.view.denied);assert.equal(p.writes.length,1);
+});
+
+test('主动重试排除请求前的旧采样，主线程阻塞时也不让迟到的成功回调抢先通过',t=>{
+  const p=phone(t);
+  findOrigin(p);p.fix(10);p.advance(1000);
+  const retry=findOrigin(p,{refresh:true});
+  p.fix(10,4,start*1000);
+  assert.deepEqual(retry,[]);assert.equal(p.writes.length,1);
+  p.fix(12);
+  assert.equal(retry[0][0].measuredAt,p.now());
+  const late=findOrigin(p,{refresh:true});
+  p.win.Date.now=()=>p.now()+9000;
+  p.fix(14,4,p.win.Date.now());
+  assert.deepEqual(late,[[null,'timeout']]);assert.equal(p.writes.length,2);
+  p.resources(0);
+});
+
+test('仅本页主动取得且 8.5 秒内的可靠点可复用，主动重试始终请求新位置，拒绝或遗忘后失效',t=>{
+  const p=phone(t);
+  p.cache.set('cpmap.cp33.lastfix.1',JSON.stringify({at:p.now(),p:[26,0],accuracy:3}));
+  const calls=findOrigin(p);
+  assert.deepEqual(calls,[],'不能使用前一页留下的会话记录规划');
+  p.fix(4);calls[0][0].p[0]=999;
+  p.loc.cancelOrigin();p.advance(8500);
+  const [[cached]]=findOrigin(p);
+  assert(Math.abs(cached.p[0]-4)<.01);assert.equal(cached.measuredAt,start);
+  assert.equal(p.watches.length,1);assert.equal(p.writes.length,1);
+  p.advance(1);
+  const newCalls=findOrigin(p);
+  assert.deepEqual(newCalls,[]);p.fix(9);
+  const retry=findOrigin(p,{refresh:true});
+  assert.deepEqual(retry,[]);assert.equal(p.watches.length,3);
+  p.fail(1);
+  assert.deepEqual(retry,[[null,'denied']]);assert.equal(p.cache.size,0);
+  assert.deepEqual(findOrigin(p),[[null,'denied']]);
+  assert.equal(p.watches.length,3);
+  const granted=findOrigin(p,{refresh:true});
+  p.fix(13);assert(granted[0][0]&&!p.view.denied);
+  p.loc.stop({forget:true});
+  assert.equal(p.cache.size,0);
+  assert.deepEqual(findOrigin(p),[]);p.loc.cancelOrigin();p.resources(0);
+  p.loc.begin();p.fix(18);p.loc.stop();
+  const [[latest]]=findOrigin(p);
+  assert(Math.abs(latest.p[0]-18)<.01);p.resources(0);
+});
+
+test('禁用会话存储时导航可接力规划位置，临时起点不能当手动地标校准，超过 45 秒先等新定位',async t=>{
+  for(const delay of [3000,45001]){
+    const p=phone(t,{setup(win){
+      Object.defineProperty(win,'sessionStorage',{get(){throw Error('blocked')}});
+    }});
+    const calls=findOrigin(p);p.fix(12);
+    const [[point]]=calls,r=map.nav.route(point,'east');
+    assert.equal(p.writes.length,0);assert.deepEqual(p.prompts,[]);
+    p.advance(delay);
+    assert(p.loc.begin(r));await flush();
+    assert.equal(p.view.track.source,'last');assert.equal(p.view.track.measuredAt,start);
+    assert.equal(p.view.track.paused,delay>45000);
+    assert(!p.loc.confirmOrigin(point));
+    assert(p.loc.chooseLandmark());assert(!p.loc.resumeAt(r,point));
+    p.fail(3);p.walk();
+    assert.equal(p.view.track.progress>0,delay<=45000);
+    p.fix(17);assert.equal(p.view.track.source,'gps');
+    p.fail(1);assert.equal(p.view.track.p,null);
+    p.loc.stop();p.resources(0);
+    assert.deepEqual(findOrigin(p),[[null,'denied']]);
+  }
+});
+
+test('拒绝后即使会话缓存无法删除，后续导航也不会恢复已撤销的位置',t=>{
+  const p=phone(t);
+  findOrigin(p);p.fix(7);
+  p.win.sessionStorage.removeItem=()=>{throw Error('read only')};
+  const retry=findOrigin(p,{refresh:true});p.fail(1);
+  assert.deepEqual(retry,[[null,'denied']]);assert.equal(p.cache.size,1);
+  p.loc.begin(route);
+  assert.equal(p.view.track.p,null);assert.equal(p.view.track.lastFix,null);
+  p.loc.stop();p.resources(0);
+});
+
+test('实测跳变、场外、精度变差或刷新失败时不复用旧起点，导航仍保留上次定位可供参考',t=>{
+  for(const report of ['jump','outside','coarse','weak','retry','cancel']){
+    const p=phone(t);
+    p.loc.begin();p.fix(2);p.advance(1000);
+    if(report==='jump')p.fix(220);
+    if(report==='outside')p.fix(800);
+    if(report==='coarse')p.fix(8,16);
+    if(report==='weak')p.fix(8,90);
+    p.loc.stop();
+    if(report==='retry'||report==='cancel'){
+      const retry=findOrigin(p,{refresh:true});
+      if(report==='retry'){
+        p.fail(3);assert.deepEqual(retry,[[null,'timeout']]);
+      }else p.loc.cancelOrigin();
+    }
+    const calls=findOrigin(p);
+    assert.equal(calls.length,report==='cancel'?1:0,report);
+    p.loc.cancelOrigin();
+    assert.equal(p.cache.size,1);assert.equal(p.writes.length,1);
+    p.loc.begin(route);
+    assert.equal(p.view.track.source,'last');assert.equal(p.view.track.measuredAt,start);
+    assert(Math.abs(p.view.track.p[0]-2)<.01);
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('重新允许定位后即使第一读数仍在场外，下一次也可正常请求定位',t=>{
+  const p=phone(t);
+  findOrigin(p);p.fail(1);assert(p.view.denied);
+  const retry=findOrigin(p,{refresh:true});
+  p.fix(800);p.advance(8000);
+  assert.deepEqual(retry,[[null,'outside']]);assert(!p.view.denied);
+  const next=findOrigin(p);
+  assert.deepEqual(next,[]);p.fix(4);
+  assert.equal(next[0][0].k,'position');p.resources(0);
+});
 
 test('只在前台导航补取定位，已知获权但尚无读数时也尝试，等待授权期间不重复请求',async t=>{
   for(const state of ['granted','prompt','unsupported']){

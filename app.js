@@ -114,7 +114,7 @@ function reduceAngle(n){return Math.atan2(Math.sin(n),Math.cos(n))}
 const v=new M.MapView(0,0,.98,0);
 let loaded=false,frame=0,tween=null,labels=[],history=[],wantFit=true,dragging=false,normalDpr=1,tt=0;
 let bounds={top:0,bottom:0,left:0,right:0};
-const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:M.entry,to:null,route:null,preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null)};
+const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:null,to:null,route:null,originStatus:'',preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null)};
 function notify(msg){
  clearTimeout(tt);$('toaster').textContent=msg;$('toaster').hidden=false;
  tt=setTimeout(()=>{$('toaster').hidden=true},2800);
@@ -125,7 +125,7 @@ function onChange({data}){
  if((s.mode==='home'&&s.tab==='save')||(data&&s.mode==='detail')||s.mode==='about')render(true);
 }
 const store=window.CPRecords.create(M,s,{notify,onChange});
-const wishes=ui.createWishes(s,{notify,push,resetPage,render,back,overview,plan,store,readOrigin:()=>s.from||M.entry});
+const wishes=ui.createWishes(s,{notify,push,resetPage,render,back,overview,goTo,store});
 
 // GPS and motion are opt-in. Never put their transient origin in history,
 // the search index or the record store.
@@ -134,6 +134,7 @@ const loc=s.loc=locating.view;
 const navUi=window.CPNavUI;
 const north=window.CPGeo.bearing(0)*pi/180;
 let followed=false;
+const position=p=>p?.k==='position';
 function activeRoute(){return loc.guiding&&loc.track?.route||s.route}
 function centerMarker(animate,forceZoom){
  const t=loc.track;
@@ -163,6 +164,15 @@ function locationControls(){
 function locationUpdate(change){
  if(!loaded)return;
  const t=loc.track;
+ // Revoking permission must also discard any plan computed from that fix.
+ if((change==='stop'||(loc.guiding&&loc.denied))&&s.mode==='plan'&&(position(s.from)||position(s.to))){
+  if(loc.guiding)locating.stop({quiet:true,forget:true});
+  if(position(s.from))s.from=null;
+  if(position(s.to))s.to=null;
+  followed=false;
+  plan({status:loc.denied?'denied':'idle'});
+  return;
+ }
  if(change==='denied'||change==='missing'){
   locationControls();
   notify(change==='missing'?'当前浏览器不支持定位，请用系统浏览器打开。':
@@ -204,18 +214,20 @@ function locationUpdate(change){
 function stopFollowing(){
  if(loc.on)loc.follow=false;
 }
+// Only public IDs may leave this page. The special value asks the HTTPS
+// page to offer a fresh lookup, never to request permission on page load.
+function upgradeRoute(){
+ if(!loc.upgrade||s.mode!=='plan'||!s.to?.id||position(s.from))return;
+ const u=new URL('./',window.location.href);
+ u.protocol='https:';
+ const fields=[s.from?.id||'@here',s.to.id,s.preference];
+ if(loc.mode!=='auto')fields.push(loc.mode);
+ u.hash='walk='+fields.map(encodeURIComponent).join('&');
+ window.location.assign(u.href);
+}
 function startGuidance(){
  if(!loc.canGuide||s.mode!=='plan'||!s.route)return;
- if(loc.upgrade){
-  // Only carry an explicitly chosen profile, never the detected OS.
-  // A fragment is local to the browser and is removed when the route opens.
-  const u=new URL('./',window.location.href);
-  u.protocol='https:';
-  const fields=[s.from.id,s.to.id,s.preference];
-  if(loc.mode!=='auto')fields.push(loc.mode);
-  u.hash='walk='+fields.map(encodeURIComponent).join('&');
-  window.location.assign(u.href);return;
- }
+ if(loc.upgrade){upgradeRoute();return}
  s.systemOpen=false;
  locating.begin(s.route);
 }
@@ -223,13 +235,13 @@ function restorePlanLink(){
  if(!loc.secure||!location.hash.startsWith('#walk='))return;
  try{
   const [a,b,p,mode]=location.hash.slice(6).split('&').map(decodeURIComponent);
-  if(M.index[a]?.id===a&&M.index[b]?.id===b&&/^[0-3]$/.test(p)){
-   // Links may be shared. Never overwrite a saved preference or start GPS.
+  if((a==='@here'||M.index[a]?.id===a)&&b&&M.index[b]?.id===b&&/^[0-3]$/.test(p)){
    if((mode==='ios'||mode==='android')&&mode!==loc.mode)locating.selectSystem(mode,{temporary:true});
-   push();s.from=M.index[a];s.to=M.index[b];s.preference=Number(p);plan();
+   push();s.from=a==='@here'?null:M.index[a];s.to=M.index[b];s.preference=Number(p);plan();
   }
-  window.history.replaceState(null,'',location.pathname+location.search);
- }catch(_){}
+ }catch(_){}finally{
+  try{window.history.replaceState(null,'',location.pathname+location.search)}catch(_){}
+ }
 }
 function changeSystem(id){
  if(s.mode!=='plan'&&s.mode!=='about')return;
@@ -244,6 +256,8 @@ function changeSystem(id){
  else if(s.mode==='plan'&&!loc.guiding&&s.route)frameRoute(false);
 }
 function adjustRoute(){
+ // Preference toggles during a pending lookup must not restart permissions.
+ if(!s.from){render(true);return}
  if(!loc.guiding){plan();return}
  const route=M.nav.route(s.from,s.to,s.preference);
  if(!route){locating.stop({quiet:true});plan();return}
@@ -506,12 +520,20 @@ function render(keep){
 }
 function snapshot(){
  var sc=page.querySelector('.scroller');
- return {mode:s.mode,sel:s.sel,tab:s.tab,choosing:s.choosing,query:s.query,open:s.open,sheetHeight:s.sheetHeight,page:s.page,from:s.from,to:s.to,route:s.route,filter:s.filter,sealHall:s.sealHall,searchHall:s.searchHall,searchKind:s.searchKind,scroll:sc?sc.scrollTop:0,x:v.x,y:v.y,k:v.k,r:v.r,fit:wantFit}
+ const from=position(s.from)?null:s.from,to=position(s.to)?null:s.to;
+ const route=from&&to?s.route:null;
+ return {mode:s.mode,sel:s.sel,tab:s.tab,choosing:s.choosing,query:s.query,open:s.open,sheetHeight:s.sheetHeight,page:s.page,from,to,route,originStatus:s.originStatus==='locating'?'idle':s.originStatus,filter:s.filter,sealHall:s.sealHall,searchHall:s.searchHall,searchKind:s.searchKind,scroll:sc?sc.scrollTop:0,x:v.x,y:v.y,k:v.k,r:v.r,fit:wantFit}
 }
 function push(){
  history.push(snapshot());if(history.length>22)history.shift()
 }
 function resetPage(mode){
+ locating.cancelOrigin();
+ s.originStatus='';
+ if(mode!=='plan'&&mode!=='search'){
+  if(position(s.from))s.from=null;
+  if(position(s.to))s.to=null;
+ }
  if(loc.on||loc.arrival)locating.stop({quiet:true});
  s.calibrating=false;
  s.systemOpen=null;
@@ -521,14 +543,23 @@ function resetPage(mode){
 }
 function home(animate){
 
- history=[];resetPage('home');s.tab='halls';s.to=null;
+ history=[];resetPage('home');s.tab='halls';s.from=s.to=null;
  render();overview(animate)
 }
 function back(){
  if(s.calibrating){completeLandmark(null);return}
  if(!history.length){home(true);return}
- var p=history.pop();resetPage(p.mode);
- ['mode','sel','tab','choosing','query','open','sheetHeight','page','from','to','route','filter','sealHall','searchHall','searchKind'].forEach(function(k){s[k]=p[k]});
+ var p=history.pop();
+ // Retain a live endpoint only within the current route editor. A history
+ // snapshot never contains the measured point or the route derived from it.
+ if(p.mode==='plan'&&s.mode==='search'&&s.choosing){
+  if(position(s.from))p.from=s.from;
+  if(position(s.to))p.to=s.to;
+  if((position(p.from)||position(p.to))&&p.from&&p.to)p.route=M.nav.route(p.from,p.to,s.preference);
+ }
+ resetPage(p.mode);
+ ['mode','sel','tab','choosing','query','open','sheetHeight','page','from','to','route','originStatus','filter','sealHall','searchHall','searchKind'].forEach(function(k){s[k]=p[k]});
+ if(s.mode==='plan'&&!s.from&&s.to&&!s.originStatus)s.originStatus='idle';
  if(s.route&&(s.route.preference!==s.preference||s.route.closed!==K.westFlow.closed()))s.route=M.nav.route(s.from,s.to,s.preference);
  render();
  var sc=page.querySelector('.scroller');if(sc)sc.scrollTop=p.scroll;
@@ -566,24 +597,66 @@ function pick(p){
  if(s.mode==='search'&&s.choosing){
   var side=s.choosing;
   if(history.length&&history[history.length-1].mode==='plan')history.pop();
-  if(side==='to')s.to=p;else s.from=p;
-  plan();return
+  if(side==='to'){
+   s.to=p;
+   if(position(s.from))s.from=null;
+  }else s.from=p;
+  plan({locate:side==='to'});return
  }
- if(s.mode==='plan'&&!s.to){s.to=p;plan();return}
+ if(s.mode==='plan'&&!s.to){s.to=p;plan({locate:true});return}
  if(p===s.sel){focus(p,true);return}
  push();resetPage('detail');s.sel=p;
  render();focus(p,true)
 }
-function plan(){
+function goTo(target){
+ push();
+ s.from=null;
+ s.to=target;
+ plan({locate:!!target});
+}
+function useCurrent(){
+ if(s.calibrating)return;
+ if(s.mode==='search'&&s.choosing==='from'){
+  if(history[history.length-1]?.mode==='plan')history.pop();
+ }else if(s.mode!=='plan')return;
+ s.from=null;
+ plan({locate:true,refresh:true});
+}
+function showPlan(){
+ s.route=s.from&&s.to?M.nav.route(s.from,s.to,s.preference):null;
+ render();
+ if(s.route)frameRoute(true);
+ else if(s.to)focus(s.to,true);
+ else overview(true);
+}
+function plan({locate=false,refresh=false,status='idle'}={}){
  resetPage('plan');
- if(s.from&&s.to)s.route=M.nav.route(s.from,s.to,s.preference);
- render();if(s.route)frameRoute(true);else overview(true)
+ if(s.from||!s.to){showPlan();return}
+ s.originStatus=loc.upgrade?'upgrade':locate?'locating':status;
+ showPlan();
+ if(s.originStatus!=='locating')return;
+ const target=s.to;
+ locating.findOrigin((point,reason)=>{
+  if(s.mode!=='plan'||s.originStatus!=='locating'||s.to!==target||s.from)return;
+  s.originStatus=reason||'';
+  s.from=point;
+  showPlan();
+ },{refresh});
+}
+function swapEndpoints(){
+ if(!s.to){notify('先选一个终点。');return}
+ if(!s.from){notify('请等定位完成，或先手选起点。');return}
+ // The return leg ends at a fixed marker, never at a moving destination.
+ const [a,b]=[s.from,s.to];
+ s.from=position(b)?null:b;
+ s.to=position(a)?{...a,name:'原定位点 · '+M.nav.location(...a.at)}:a;
+ plan({locate:!s.from});
 }
 function switchTab(key){
  var active=s.mode==='home'&&s.tab===key&&s.open;
  var same=s.mode==='home'&&s.tab===key;
  var kept=s.mobile&&s.open&&!active?s.sheetHeight:0;
- history=[];resetPage('home');s.tab=key;s.open=!active;s.sheetHeight=kept;
+ history=[];resetPage('home');s.from=s.to=null;s.tab=key;s.open=!active;s.sheetHeight=kept;
  render();if(!same||wantFit)overview(!same)
 }
 
@@ -805,11 +878,15 @@ function onClick(act,id){
  case 'sealhall':s.sealHall=Number(id);s.page=1;render();if(s.sealHall)focus(M.H[s.sealHall].poi,true);else overview(true);break;
  case 'choose':pick(p);break;
  case 'more':s.page++;render(true);break;
- case 'plan':push();s.to=null;plan();break;
- case 'dest':push();s.to=p;plan();break;
+ case 'plan':goTo(null);break;
+ case 'dest':if(p)goTo(p);break;
+ case 'originHere':case 'originRetry':useCurrent();break;
+ case 'originUpgrade':upgradeRoute();break;
+ case 'originEntry':if(s.mode==='plan'&&!s.from){s.from=M.entry;plan()}break;
+ case 'originChoose':query('from','',true);break;
  case 'origin':push();s.from=p;s.to=null;plan();break;
  case 'from':case 'to':query(act,'',true);break;
- case 'swap':if(!s.to){notify('先选一个终点。');break}var temp=s.from;s.from=s.to;s.to=temp;plan();break;
+ case 'swap':swapEndpoints();break;
  case 'step':
   if(s.route){
    var r=activeRoute().stops[Number(id)];if(!r)break;stopTween();setView(r.p[0],r.p[1],clamp(v.vw/66,4,14),0,true)

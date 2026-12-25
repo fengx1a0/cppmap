@@ -46,7 +46,7 @@ function session({catalog = ids, legacy, clipboard, blocked = false, memory = ne
   btn,esc,ico:identity,wrap:identity,section:identity,intro:identity,head:identity,quick:(arr,fn) => arr.map(fn).join(''),
   bar:(items,act) => items.map(([id,name]) => btn(act,name,'',id)).join(''),
   push(){history.push(s.mode)}, resetPage(mode){s.mode = mode;s.page = 1}, back(){s.mode = history.pop();render()},
-  overview(){},plan(){s.mode = 'plan'}, readOrigin:() => M.index.hub, store, notify, render
+  overview(){},goTo(target){s.from = null;s.to = target;s.mode = 'plan'}, store, notify, render
  });
  let html = '';
  function render(){
@@ -76,7 +76,7 @@ function session({catalog = ids, legacy, clipboard, blocked = false, memory = ne
  return {M,s,api,store,render,html:() => html,elements,messages,input,action,share,preview};
 }
 
-test('star, edit, mark, plan using the chosen origin, and confirm removal',() => {
+test('star, edit, mark, route through the common destination action, and confirm removal',() => {
  const {api,M,s,input,action,render,html,elements} = session();
  const p = M.index.壹A01;
  api.save(p);api.save(p);
@@ -95,7 +95,7 @@ test('star, edit, mark, plan using the chosen origin, and confirm removal',() =>
  assert.equal(s.featured[0],p);
  assert.match(html(),/aria-label="去这里，壹A01，1 馆/);
  action('wishGo',p.id);
- assert.equal(s.from,M.index.hub);assert.equal(s.to,p);assert.equal(s.mode,'plan');
+ assert.equal(s.from,null);assert.equal(s.to,p);assert.equal(s.mode,'plan');
  action('wishNote',p.id);action('wishDelete',p.id);
  assert.match(html(),/确认移除/);assert.equal(s.fav.length,1);
  action('wishCancel');assert.equal(elements.wishMemo.value,s.notes[p.id]);

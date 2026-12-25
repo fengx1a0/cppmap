@@ -287,6 +287,7 @@ function decorate(c,v,state){
   c.lineWidth=width;c.strokeStyle=col;c.stroke()
  }
  function routeLabel(p){
+  if(p.k==='position')return p.name.startsWith('原定位点')?'原定位点':'当前位置';
   if(p.k==='wc'||p.k==='help'||p.k==='bag'){
    const place=p.h?M.labels[p.h]:p.code;
    return place+' '+(p.k==='wc'?p.name.split(' · ')[0]:p.name);
@@ -323,6 +324,7 @@ function decorate(c,v,state){
   })
  }
  if(pl&&!(active&&['restricted','unroutable','outside'].includes(active.reason)))drawRoute(pl);
+ if(!pl&&state.mode==='plan'&&state.to&&!state.loc?.arrival)pin(state.to,state.to.at,red,'终 · '+routeLabel(state.to),'to');
  if(state.loc?.arrival&&state.to)pin(state.to,state.to.at,green,'到达 · '+short(state.to),'to');
  if(!pl&&pick&&pick.k!=='hall'){
   if(pick.members){

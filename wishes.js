@@ -85,7 +85,7 @@ function dictionary(index){
 }
 
 function create(M,s,ui){
- const {btn,ico,esc,wrap,head,bar,section,intro,quick,notify,push,resetPage,render,back,overview,plan,store,readOrigin} = ui;
+ const {btn,ico,esc,wrap,head,bar,section,intro,quick,notify,push,resetPage,render,back,overview,goTo,store} = ui;
  const $ = id => document.getElementById(id);
  const favorite = id => Array.isArray(s.fav) && s.fav.includes(id);
  const memo = id => trimNote(s.notes[id]).trim();
@@ -390,7 +390,7 @@ function create(M,s,ui){
    case 'wishHall':s.wishHall = Number(id);s.page = 1;render();return;
    case 'wishGo':
     if(!p || p.k === 'external' || !favorite(id)) return;
-    push();s.from = readOrigin() || M.entry;s.to = p;plan();return;
+    goTo(p);return;
    case 'wishDone':{
     if(!p || !favorite(id)) return;
     const value = !s.done[id], expected = store.version(id);

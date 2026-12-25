@@ -90,6 +90,8 @@ async function run(url, engine, width, height) {
   try {
     const page = await browser.newPage(require('./phones.cjs')(engine.name(),{width,height}));
     page.setDefaultTimeout(5000);
+    // Opening CPG01 can request an origin before a ticket has been selected.
+    await page.addInitScript(() => { delete Navigator.prototype.geolocation });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);

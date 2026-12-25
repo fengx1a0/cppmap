@@ -107,7 +107,23 @@ async function platformAPI(browser,url){
     assert.equal(await text(p,'.summary strong'),'243');
     const consent=await p.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.includes('lastfix')));
     assert.deepEqual(consent,[]);
-    console.log(label,'native Geolocation API: opt-in, moving fix, remaining distance, stop and session cleanup passed');
+    // A fresh lookup after search and the transition to live navigation use
+    // the engine's own location API, with test coordinates from Playwright.
+    await p.reload();await p.locator('#tabs').waitFor();
+    await p.locator('#search').fill('COS 入口');await press(p,'choose','cos');
+    await press(p,'dest');await button(p,'navStart').waitFor();
+    assert.match(await button(p,'from').innerText(),/当前位置.*中央广场/);
+    assert.equal(await text(p,'.summary strong'),'227');
+    await checkControls(p);await shots(p,'current-origin');
+    await press(p,'navStart');
+    assert.equal(await button(p,'navAnchor').count(),0);
+    await ctx.setGeolocation(ll(23,0));
+    await waitText(p,'.summary strong','220');
+    await press(p,'navStop');
+    assert.equal(await p.locator('.steps').count(),0);
+    assert.equal((await button(p,'from').locator('b').innerText()),'当前位置');
+    assert.deepEqual(await p.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.includes('lastfix'))),[]);
+    console.log(label,'native Geolocation API: opt-in, current origin, moving fix, remaining distance, stop and session cleanup passed');
   }catch(e){await shots(p,'api-failed');throw e}
   finally{await ctx.close()}
 }
@@ -311,6 +327,10 @@ async function androidFallbacks(browser,url){
     assert.equal(await p.locator('#locate').isVisible(),false);
     await p.locator('#search').tap();await p.locator('#search').fill('壹A01');
     await press(p,'choose','壹A01');await press(p,'dest');
+    await p.locator('#originStatus[data-state="missing"]').waitFor();
+    assert.match(await button(p,'from').innerText(),/当前位置/);
+    assert.equal(await p.locator('.steps,.summary').count(),0);
+    await press(p,'originEntry');
     await waitText(p,'.navConsent','未开放');
     assert.equal(await button(p,'navStart').count(),0);
     await press(p,'overview');assert.equal(await text(p,'.summary strong'),'341');
@@ -389,7 +409,27 @@ async function httpUpgrade(browser,url){
     assert.deepEqual(await p.evaluate(()=>[sensors.count,sensors.prompts]),[0,0]);
     await p.reload();await press(p,'plan');
     assert.match(await button(p,'navSystem').innerText(),/自动/);
-    console.log(label,'HTTP to HTTPS: public endpoints, preference, temporary manual mode, no GPS or stored override passed.');
+    // HTTP cannot access geolocation. Transfer the public target without
+    // disclosing positions or letting a link initiate a sensor prompt.
+    await p.goto(source.href);
+    await p.locator('#search').fill('壹A01');await press(p,'choose','壹A01');
+    await press(p,'dest');await press(p,'prefer','2');
+    await p.locator('#originStatus[data-state="upgrade"]').waitFor();
+    assert.equal(await p.evaluate(()=>sensors.count),0);
+    const upgraded=p.waitForURL(u=>u.protocol==='https:',{timeout:12000});
+    await press(p,'originUpgrade');await upgraded;
+    await button(p,'originRetry').waitFor();
+    assert.match(await button(p,'from').innerText(),/当前位置/);
+    assert.match(await button(p,'to').innerText(),/壹A01/);
+    assert.equal(await button(p,'prefer','2').getAttribute('aria-pressed'),'true');
+    assert.equal(new URL(p.url()).hash,'');
+    assert.deepEqual(await p.evaluate(()=>[sensors.count,sensors.prompts]),[0,0]);
+    await press(p,'originRetry');
+    await p.evaluate(c=>sensors.good(c),ll(0,0));
+    await button(p,'navStart').waitFor();
+    assert.match(await button(p,'from').innerText(),/当前位置.*中央广场/);
+    assert.deepEqual(await p.evaluate(()=>[sensors.count,sensors.prompts]),[0,0]);
+    console.log(label,'HTTP to HTTPS: current or manual origins, preference, temporary manual mode, no automatic GPS or stored override passed.');
   }finally{await ctx.close()}
 }
 

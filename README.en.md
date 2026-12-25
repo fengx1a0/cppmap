@@ -4,7 +4,7 @@ The original application **小多web** was created by **多不会 (duobuhui)**. 
 
 [Live map](https://111.229.150.20/cpmap/) · [iPhone field test](https://111.229.150.20/cpmap/check/) · [中文](README.md) · [MIT license](LICENSE)
 
-The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.1.0 build verification](docs/releases/v1.1.0.md).
+The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.2.0 build verification](docs/releases/v1.2.0.md).
 
 ## Run locally
 
@@ -27,9 +27,9 @@ For production, serve the map over HTTPS and keep the database outside the web r
 
 ## Using the map
 
-- Search for a booth, street, exhibitor or service. Choose a destination and check your starting point. The default start represents regular admission after the ticket check in Hall 7.1.
+- Select a destination from search, the map or your wish list. The start defaults to your current location. A suitable fix starts route planning automatically. A ticket entrance or a manually chosen start takes precedence for that plan. If no fix is available, the destination stays selected while you retry or choose a landmark.
 - Open the map before reaching the venue. Its current tab can work offline after loading. The HTTPS version also supports offline reopening once the map reports a complete cache and the browser retains it.
-- Start navigation explicitly. The browser provides foreground location fixes. After roughly three seconds without a suitable fix, the app tries to obtain a fresh reading. When signal drops, a known position and detected steps can support a labeled estimate. Verify gates and booth numbers against signs. A phone cannot reliably distinguish adjacent booths or floors.
+- Only an explicit start of navigation enables continuous tracking and motion sensors. Planning requests a temporary fix for up to eight seconds. The browser provides foreground location fixes. After roughly three seconds without a suitable fix, the app tries to obtain a fresh reading. When signal drops, a known position and detected steps can support a labeled estimate. Verify gates and booth numbers against signs. A phone cannot reliably distinguish adjacent booths or floors.
 - Wish lists work locally. Device backup is optional. A changed or missing identity pauses automatic merging. Changing host, protocol or browser creates a separate storage context. Use a CP33 sharing code to copy selected places and optional notes. Visit status and credentials stay behind.
 
 ## Build and verify
@@ -43,6 +43,7 @@ npm test
 npm run test:routes
 npm run test:mobile
 npm run test:navigation
+npm run test:origin
 npm run test:system
 CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes
 npm run test:field

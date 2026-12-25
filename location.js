@@ -1,4 +1,4 @@
-// Mobile browsers, foreground use only. Position data never enters the wish
+// Foreground use only. Position data never enters the wish
 // journal, service worker, URL or backend. No sensor access on page load.
 (function(W){
   'use strict';
@@ -18,8 +18,17 @@
   }
   const systemKey='cpmap.nav.system.v1';
   const refreshEvery=3000;
+  const originTimeout=8000;
   const known=id=>id==='ios'||id==='android';
   const refused=e=>e?.code===1||e?.name==='NotAllowedError'||e?.name==='SecurityError';
+  // Some WebKit providers supply epoch microseconds. Convert only values
+  // near this epoch, leaving the tracker's age and ordering checks intact.
+  function reading(result,now){
+    if(Number.isFinite(result?.timestamp)&&Math.abs(result.timestamp/1000-now)<86400000){
+      return {coords:result.coords,timestamp:result.timestamp/1000};
+    }
+    return result;
+  }
   function create(M,K,update) {
     const nav=W.navigator,doc=W.document,geo=W.CPGeo;
     let mode='auto',detected=detect(nav);
@@ -42,6 +51,9 @@
       on:false,guiding:false,follow:false,motion:'off',
       track:null,denied:false,waiting:false,hasSignal:false,arrival:false};
     const key='cpmap.cp33.lastfix.1';
+    // A later conflicting report invalidates reuse as a current origin,
+    // while navigation may still display the previous fix as "last".
+    let pageFix,reusable=false,originRequest=null;
     let tracker,detector,watch=null,loop=null,session=0,watchEpoch=0;
     let replyAt=0,signalAt=0,bearingAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
     let suspended=false,geoDenied=false,motionAt=0,choosing=false;
@@ -82,15 +94,94 @@
     }
     function remembered(){
       try{
-        const fix=JSON.parse(W.sessionStorage.getItem(key));
-        if(fix && !tracker.restore(fix,Date.now()))W.sessionStorage.removeItem(key);
+        // A newly acquired fix also works when session storage is disabled.
+        // An explicit null prevents a failed removal from reviving a denied fix.
+        const fix=pageFix===undefined?JSON.parse(W.sessionStorage.getItem(key)):pageFix;
+        if(fix && !tracker.restore(fix,Date.now()))keep(null);
       }catch(_){}
     }
     function keep(fix){
+      pageFix=fix?{...fix,p:fix.p.slice()}:null;
+      reusable=!!pageFix;
       try{
         if(fix)W.sessionStorage.setItem(key,JSON.stringify(fix));
         else W.sessionStorage.removeItem(key);
       }catch(_){}
+    }
+    function originPoint(fix){
+      const p=fix.p.slice(),zone=K.zoneAt(...p);
+      return {k:'position',name:'当前位置 · '+M.nav.location(...p),p,at:p,
+        h:zone>0&&zone<9?zone:0,measuredAt:fix.at,accuracy:fix.accuracy};
+    }
+    function cancelOrigin(){
+      const request=originRequest;
+      if(!request)return;
+      originRequest=null;
+      clearTimeout(request.timer);
+      if(request.watch!=null){
+        try{request.api.clearWatch(request.watch)}catch(_){}
+      }
+    }
+    // Planning runs only long enough to get one trustworthy location. Never
+    // restore a prior page's session fix as a person's current location.
+    function findOrigin(callback,{refresh=false}={}){
+      if(view.on)stop({quiet:true});
+      else cancelOrigin();
+      if(doc.hidden)return callback(null,'hidden');
+      if(!secure)return callback(null,upgrade?'upgrade':'unavailable');
+      if(!refresh&&geoDenied)return callback(null,'denied');
+      const started=Date.now();
+      if(!refresh&&reusable&&pageFix.at<=started&&started-pageFix.at<=8500){
+        return callback(originPoint(pageFix),'');
+      }
+      const probe=W.CPTracker.create(M,K,geo);
+      const request=originRequest={finish};
+      let watching=false,reason='timeout';
+      function finish(error,fix){
+        if(originRequest!==request)return;
+        cancelOrigin();
+        if(error==='denied')geoDenied=view.denied=true;
+        if(fix||error==='denied')keep(fix||null);
+        else if(error!=='hidden')reusable=false;
+        callback(fix?originPoint(fix):null,error);
+      }
+      function failed(error){
+        finish(refused(error)?'denied':error?.code===3?reason:'unavailable');
+      }
+      function receive(result){
+        if(originRequest!==request)return;
+        if(doc.hidden)return finish('hidden');
+        geoDenied=view.denied=false;
+        reusable=false;
+        const time=Date.now();
+        // A delayed timer and a provider callback may both be queued.
+        if(time-started>=originTimeout)return finish(reason);
+        const sample=reading(result,time);
+        if(refresh&&sample?.timestamp<started){
+          if(!watching)finish('weak');
+          return;
+        }
+        // Do not let a coarse first reading become the tracker's anchor.
+        if(sample?.coords?.accuracy<=15&&probe.fix(sample,time)&&probe.state.lastFix){
+          return finish('',probe.state.lastFix);
+        }
+        reason=probe.state.reason==='outside'?'outside':'weak';
+        if(!watching)finish(reason);
+      }
+      try{
+        const api=request.api=nav.geolocation;
+        watching=typeof api?.watchPosition==='function'&&typeof api.clearWatch==='function';
+        view.geoMissing=!watching&&typeof api?.getCurrentPosition!=='function';
+        if(view.geoMissing)return finish('missing');
+        // A permission prompt can outlast the provider's own timeout.
+        request.timer=setTimeout(()=>finish(reason),originTimeout);
+        const options={enableHighAccuracy:true,maximumAge:0,timeout:originTimeout};
+        if(!watching)return api.getCurrentPosition(receive,failed,options);
+        const id=api.watchPosition(receive,failed,options);
+        // A provider may have called back before returning the watch ID.
+        if(originRequest===request)request.watch=id;
+        else api.clearWatch(id);
+      }catch(error){failed(error)}
     }
     function clearWatch(){
       watchEpoch++;
@@ -117,11 +208,12 @@
       stopSensors();
     }
     function stop({arrived=false,quiet=false,forget=false}={}){
+      cancelOrigin();
       session++;release();suspended=choosing=false;
       view.on=view.guiding=view.follow=view.waiting=false;
       view.arrival=arrived;
       if(view.track)view.track.running=false;
-      if(!arrived)view.track=null;
+      if(!arrived)view.track=tracker=null;
       if(forget)keep(null);
       if(!quiet)update(arrived?'arrive':'stop');
     }
@@ -132,24 +224,20 @@
     }
     function signal(result){
       const now=Date.now(),t=view.track,old=t.lastFix,route=t.route;
-      // Geolocation timestamps normally use epoch milliseconds. Some WebKit
-      // providers send epoch microseconds. Only convert values near this epoch,
-      // then still enforce the same freshness and ordering checks in fix().
-      if(Number.isFinite(result?.timestamp)&&Math.abs(result.timestamp/1000-now)<86400000){
-        result={coords:result.coords,timestamp:result.timestamp/1000};
-      }
+      result=reading(result,now);
       if(tracker.fix(result,now)){
         failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
         nextFixAt=Math.max(nextFixAt,signalAt+refreshEvery);
         if(pendingSample)pendingSample.superseded=true;
         if(t.lastFix && t.lastFix!==old)keep(t.lastFix);
+        else reusable=false;
         const stride=tracker.takeStride();
         if(stride)detector.calibrate(stride);
         const {heading,speed}=result.coords;
         if(Number.isFinite(heading)&&heading>=0&&heading<360&&Number.isFinite(speed)&&speed>.65)bearingAt=now;
         refresh(route!==t.route?'route':'fix');
       }else if(t.reason){
-        view.hasSignal=false;view.waiting=false;refresh('quality');
+        reusable=false;view.hasSignal=false;view.waiting=false;refresh('quality');
       }
     }
     function denied(){
@@ -175,7 +263,7 @@
         if(refused(e))return denied();
         // An older timeout must not undo a fix delivered by the watch.
         if(token.superseded||(!view.hasSignal&&!view.waiting))return;
-        view.waiting=view.hasSignal=false;
+        reusable=view.waiting=view.hasSignal=false;
         tracker.lose(e?.code===3?'timeout':'unavailable');
         refresh('quality');
       }
@@ -197,7 +285,7 @@
         if(!valid())return;
         if(refused(e))return denied();
         sampleReady=canSample;
-        view.waiting=view.hasSignal=false;
+        reusable=view.waiting=view.hasSignal=false;
         failedAt=Date.now();
         tracker.lose(e&&e.code===3?'timeout':'unavailable');
         refresh('quality');
@@ -372,6 +460,7 @@
       if(previous!==[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData].join())refresh('quality');
     }
     function begin(route){
+      cancelOrigin();
       if(!view.mobile||!secure||doc.hidden||(route?!view.canGuide:view.geoMissing))return false;
       stop({quiet:true});
       geoDenied=false;failedAt=signalAt=bearingAt=0;
@@ -396,12 +485,14 @@
       subscribe();refresh('quality');
     }
     function confirmOrigin(origin){
-      if(!view.guiding||!tracker.manual(origin,Date.now()))return false;
+      if(!view.guiding||origin?.k==='position'||!tracker.manual(origin,Date.now()))return false;
+      reusable=false;
       view.follow=true;view.waiting=false;view.hasSignal=false;
       detector.reset();refresh('route');return true;
     }
     function confirmDoor(index){
       if(!view.guiding||!tracker.atDoor(index,Date.now()))return false;
+      reusable=false;
       view.follow=true;view.waiting=false;view.hasSignal=false;
       detector.reset();refresh('route');return true;
     }
@@ -414,6 +505,7 @@
       if(view.guiding&&view.track.p&&!view.track.paused&&view.track.near){tracker.finish();refresh('arrive')}
     }
     function hide(){
+      if(originRequest)originRequest.finish('hidden');
       if(!view.on||suspended)return;
       suspended=true;hiddenAt=Date.now();release();
       view.hasSignal=false;
@@ -433,6 +525,7 @@
     }
     function resumeAt(route,origin){
       if(!choosing)return false;
+      if(origin?.k==='position')origin=null;
       choosing=false;
       let marked=false;
       if(route){
@@ -441,6 +534,7 @@
         tracker.useRoute(route,now);
         if(origin){
           marked=tracker.manual(origin,now);
+          if(marked)reusable=false;
           hiddenAt=now;view.follow=true;
         }
       }
@@ -449,7 +543,7 @@
     doc.addEventListener('visibilitychange',()=>doc.hidden?hide():show());
     W.addEventListener('pagehide',hide);
     W.addEventListener('pageshow',show);
-    return {view,selectSystem,begin,stop,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
+    return {view,selectSystem,findOrigin,cancelOrigin,begin,stop,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
   }
   W.CPLocation={create};
 })(window);

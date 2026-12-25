@@ -12,6 +12,14 @@ module.exports=async function verifyLayout(url,engine) {
   const issues=[];
   let checked=0;
   try {
+    await p.addInitScript(()=>{
+      let reject;
+      function request(success,fail){reject=fail;return 1}
+      Object.defineProperty(navigator,'geolocation',{value:{
+        watchPosition:request,getCurrentPosition:request,clearWatch(){reject=null}
+      }});
+      window.denyLocation=()=>reject({code:1});
+    });
     p.on('pageerror',e=>issues.push(['js',e.message]));
     await p.goto(url);await p.locator('#app').waitFor();
     const act=(a,id)=>p.locator('[data-act="'+a+'"]'+(id?'[data-id="'+id+'"]':'')).first().tap();
@@ -44,9 +52,26 @@ module.exports=async function verifyLayout(url,engine) {
         checked+=result.total;
       }
     };
+    const scanOrigin=async state=>{
+      const status=p.locator('#originStatus[data-state="'+state+'"]');
+      await status.waitFor();
+      assert.equal(await p.locator('[data-act=from] b').innerText(),'当前位置');
+      assert.equal(await p.locator('[data-act=to] b').innerText(),'壹A01');
+      assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
+      await p.locator('[data-act=originEntry]').waitFor();
+      await scan(state);
+      assert(await status.isVisible(),state+' card disappeared on resize');
+    };
     await scan('home');
     await p.locator('#search').tap();await p.locator('#search').fill('壹A01');await act('choose','壹A01');
-    await scan('detail');await act('save');await act('dest');await scan('route');await act('access');
+    await scan('detail');await act('save');await act('dest');
+    if(await p.evaluate(()=>isSecureContext)){
+      await scanOrigin('locating');
+      await p.evaluate(()=>window.denyLocation());
+      await scanOrigin('denied');
+    }else await scanOrigin('upgrade');
+    await act('originEntry');await p.locator('.steps').waitFor();
+    await scan('route');await act('access');
     await scan('guide');await act('accessClose');await act('back');await act('back');await act('back');
     await act('tab','save');await scan('wishes');await act('wishImport');await scan('import');
     assert.deepEqual(issues,[]);

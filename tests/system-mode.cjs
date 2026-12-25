@@ -83,10 +83,17 @@ async function choose(p,from,to){
   else assert.deepEqual(after,before,'system choice started sensors');
 }
 async function destination(p){
+  const from=button(p,'from').locator('b');
+  assert.equal(await from.innerText(),'当前位置');
+  assert.deepEqual(await counts(p),idle);
+  await tap(p,'from');await tap(p,'choose','normal');
+  assert.equal(await from.innerText(),'常服普票入口');
   await tap(p,'to');
   await p.locator('#search').fill('壹A01');
   await tap(p,'choose','壹A01');
   await p.locator('.steps').waitFor();
+  assert.equal(await from.innerText(),'常服普票入口');
+  assert.deepEqual(await counts(p),idle);
 }
 async function planningOnly(p){
   assert.equal(await p.locator('.pagehead h2').innerText(),'步行路线');

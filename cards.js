@@ -124,7 +124,8 @@ function search(s){
  const result=p=>row(p,restricted(p));
  if(!q){
   var recent=s.fav.filter(function(id){return M.index[id]&&!s.done[id]}).slice(0,4).map(function(id){return M.index[id]});
-  return head(title)+wrap(section('试试搜索')+quick(['贰T69','捌I31','CPS03','创摊','林塞街道','集章','卫生间','寄存','肯德基'])+(recent.length?section('我的心愿单')+recent.map(result).join(''):'')+section('常用地点')+['normal','cos','vip','hub','west','north','bag','med'].map(k=>result(M.index[k])).join('')+section('按馆浏览')+M.H.slice(1).map(h=>result(h.poi)).join(''))
+  const here=from&&!s.calibrating?btn('originHere','<span>'+ico('center')+'使用当前位置</span>'+ico('right'),'action'):'';
+  return head(title)+wrap(here+section('试试搜索')+quick(['贰T69','捌I31','CPS03','创摊','林塞街道','集章','卫生间','寄存','肯德基'])+(recent.length?section('我的心愿单')+recent.map(result).join(''):'')+section('常用地点')+['normal','cos','vip','hub','west','north','bag','med'].map(k=>result(M.index[k])).join('')+section('按馆浏览')+M.H.slice(1).map(h=>result(h.poi)).join(''))
  }
  const parking=/^(停车|停车场|接驳|打车|网约车|p2|p16)$/.test(term);
  const access=parking||/^(cp33|入场|进场|入场指引|地铁|交通|常服普票|票种|普票|cos|vip|邀请函|摊主|展商|专业观众)$/.test(term);
@@ -247,12 +248,35 @@ function preferences(s){
  }
  return '<div class="routePrefs" role="group" aria-label="路线偏好，可同时开启">'+option(1,'avenue','大路优先')+option(2,'gate','大门优先')+'</div>'
 }
+function originPrompt(s){
+ const state=s.originStatus||'idle',waiting=state==='locating',upgrade=state==='upgrade';
+ const messages={
+  locating:['正在获取当前位置','允许精确定位后自动规划，无需手选起点。'],
+  denied:['未获定位权限','请在系统和浏览器设置中允许定位，或手选起点。'],
+  outside:['当前位置不在场馆地图内','请确认已到一层，或选一个起点提前看路线。'],
+  weak:['定位精度不足','请到开阔处重试，或选身边的摊号、馆门。'],
+  missing:['浏览器未提供定位','请用手机系统浏览器打开，或手选起点。'],
+  timeout:['暂时没有定位信号','请检查定位服务，或选身边的摊号、馆门。'],
+  unavailable:['暂时无法定位','请检查定位设置，或手选起点。'],
+  upgrade:['使用当前位置需要 HTTPS','切换后会保留终点和路线偏好。'],
+  hidden:['定位已暂停','回到页面后可重新定位，终点已保留。'],
+  idle:['从当前位置出发','允许定位后，按你所在的位置规划路线。']
+ };
+ const [label,hint]=messages[state]||messages.unavailable;
+ const box='<div id="originStatus" data-state="'+esc(state)+'" class="navBox originBox'+
+   (waiting||upgrade||state==='idle'?'':' weak')+'"><div role="status"><b>'+label+'</b><p>'+hint+'</p></div>'+
+   btn('originEntry','从常服普票入口出发','mini')+'</div>';
+ const retry=upgrade?btn('originUpgrade',ico('center')+'用 HTTPS 定位','accent'):
+   waiting||state==='missing'?'':btn('originRetry',ico('center')+(state==='idle'?'使用当前位置':'重新定位'),'accent');
+ const buttons=btn('originChoose','手选起点',waiting||retry?'gray':'accent')+retry;
+ return {box,footer:'<div class="btnrow">'+buttons+'</div>'};
+}
 function journey(s){
  const loc=s.loc||{},tracking=!!loc.guiding,arrived=!!loc.arrival;
  const a=s.from,b=s.to,r=(tracking||arrived)&&loc.track?.route||s.route;
  const current=tracking&&loc.track?.p;
- const title=current?'当前位置 · '+M.nav.location(...loc.track.p):a&&M.nav.title(a);
- function endpoint(key,p,txt){return btn(key,'<i></i><span>'+txt+'</span><b>'+esc(p?(key==='from'?title:M.nav.title(p)):'选择地点或搜摊号')+'</b>','spot')}
+ const title=current?'当前位置 · '+M.nav.location(...loc.track.p):a?M.nav.title(a):'当前位置';
+ function endpoint(key,p,txt){return btn(key,'<i></i><span>'+txt+'</span><b>'+esc(key==='from'?title:p?M.nav.title(p):'选择地点或搜摊号')+'</b>','spot')}
  var pair='<div class="pair"><div>'+endpoint('from',a,'起')+endpoint('to',b,'终')+'</div>'+btn('swap',ico('swap'),'quiet',null,'互换起终点')+'</div>';
  const expanded=s.systemOpen??!loc.mobile;
  const controls=arrived?'<span class="small">已结束导航</span>':
@@ -260,9 +284,14 @@ function journey(s){
  const top=head(tracking?'正在导航':'步行路线',controls);
  const content=body=>top+wrap((arrived?'':window.CPNavUI.systemPicker(loc,expanded))+body);
  var start=pair+preferences(s)+accessLink(a&&a.k==='entry'?a.id:null);
+ if(!a&&b){
+  const prompt=originPrompt(s);
+  return content(pair+prompt.box+preferences(s)+accessLink())+prompt.footer;
+ }
  if(M.nav.restricted(a,b))return content(start+'<div class="oneway"><strong>7.1 馆只作入场缓冲</strong><p>馆外不能逆行进入。若已在馆内，请把这里设为起点，从靠中央广场的 01 门出馆。</p>'+btn('swap',ico('swap')+'改为从这里出发','accent')+'</div>');
- if(!a||!b)return content(start+intro('默认绕开交界处斜门和西步道黄线。15:00 后黄线封闭，蓝线为固定隔墙。')+section('常用地点')+['hub','normal','cos','vip','nh33','ex33','pro33','bag','west','north','info2','med'].map(function(k){return row(M.index[k])}).join(''));
- if(!r)return content(start+intro('暂时找不到可通过的路径，请更换起点或终点。'));
+ if(!b)return content(start+intro(!a?'选好终点后自动定位。也可点起点，改从摊位、馆门或入口出发。':'默认绕开交界处斜门和西步道黄线。15:00 后黄线封闭，蓝线为固定隔墙。')+section('常用地点')+['hub','normal','cos','vip','nh33','ex33','pro33','bag','west','north','info2','med'].map(function(k){return row(M.index[k])}).join(''));
+ if(!r)return content(start+intro('暂时找不到可通过的路径，请更换起点或终点。')+
+  (a.k==='position'?btn('originRetry','重新定位','action') :''));
  if(!tracking&&!arrived&&(r.dist<1.3||a===b))return content(start+intro('起点和终点在同一位置附近。'));
  var notices=[];
  if(r.seam)notices.push('途经交界处侧门，请先确认开放');
@@ -291,6 +320,7 @@ function journey(s){
    !loc.secure?'当前环境不支持安全定位。请用系统浏览器打开 HTTPS 地图。':
    !loc.canGuide?'当前浏览器未开放定位和运动数据。可查看全程，或用系统浏览器打开。':
    loc.geoMissing?'当前浏览器未开放定位。开始后可确认起点，按步数估算。':
+   a.k==='position'?'定位范围约 '+Math.ceil(Math.hypot(window.CPGeo.uncertainty,a.accuracy))+' 米。开始导航后将持续定位，并按可用步数校正。':
    '开始导航会使用定位和可用的运动数据，仅在本机处理。';
   body=start+sm+notice+'<p class="navConsent">'+consent+'</p>'+list;
  }
@@ -299,7 +329,7 @@ function journey(s){
 function about(s){
  return head('地图说明')+wrap(window.CPNavUI.systemPicker(s.loc)+'<div class="explain"><strong>COMICUP 33 · 上海</strong><p>'+window.CPEvent.writtenDate+'，'+window.CPEvent.venue+'。非官方地图，按双日场地图、展商名录和入场路线图整理。摊位及路线为示意，门禁、分流和营业情况以现场为准。</p>'+
  '<div class="readSize"><button class="mini" data-act="readSize" aria-pressed="'+!!s.largeText+'">'+(s.largeText?'恢复卡片字号':'放大卡片文字')+'</button></div>'+
- '<strong>地图与路线</strong><p>双指缩放或旋转地图，点指南针恢复北向。搜摊号、街道或服务，选定起点、终点后查看蓝色路线和门号。起点默认是 7.1 馆普票检票后的位置，请按实际位置调整。</p>'+
+ '<strong>地图与路线</strong><p>双指缩放或旋转地图，点指南针恢复北向。搜摊号、街道或服务，选定起点、终点后查看蓝色路线和门号。点「去这里」后默认从当前位置规划。点起点可改选摊位或票种入口，也可切回「使用当前位置」。</p>'+
  (s.loc?.mobile?'<strong>手机定位</strong><p>'+(s.loc.android?
  '请用 HTTPS 打开，开启手机定位，并允许浏览器和本网站使用精确位置。若无法计步，请检查网站的运动传感器权限。应用内打不开定位时，可用 Chrome 打开。':
  '请在 HTTPS 页面允许 Safari 使用精确位置与运动数据。')+

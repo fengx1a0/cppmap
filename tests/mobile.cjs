@@ -12,6 +12,21 @@ fs.mkdirSync(output, {recursive: true});
 const phone=require('./phones.cjs');
 const delay = ms=>new Promise(res=>setTimeout(res,ms));
 
+function denyLocation(){
+  window.locationRequests=0;
+  if(!isSecureContext){
+    delete Navigator.prototype.geolocation;
+    return;
+  }
+  function request(success,fail){
+    setTimeout(()=>fail({code:1}),0);
+    return ++window.locationRequests;
+  }
+  Object.defineProperty(navigator,'geolocation',{value:{
+    getCurrentPosition:request,watchPosition:request,clearWatch(){}
+  }});
+}
+
 async function run(engine,url) {
   const browser=await pw[engine].launch(engine==='chromium'?{channel:process.env.CPMAP_CHROME || 'chrome'}:{});
   const cfg=phone(engine);
@@ -48,7 +63,20 @@ async function run(engine,url) {
   };
   const fresh=async(ctx)=>{
     p=watch(await ctx.newPage());
+    await p.addInitScript(denyLocation);
     await go();
+  };
+  const routeFromEntry=async(action,id)=>{
+    await act(action,id);
+    const state=await p.evaluate(()=>isSecureContext?'denied':'upgrade');
+    await visible('#originStatus[data-state="'+state+'"]');
+    assert.equal(await p.locator('[data-act=from] b').innerText(),'当前位置');
+    assert.equal(await p.locator('[data-act=to] b').innerText(),id);
+    assert.equal(await p.locator('.steps,.summary,[data-act=navStart]:enabled').count(),0);
+    assert.equal(await p.evaluate(()=>window.locationRequests>0),state==='denied');
+    await act('originEntry');await visible('.steps');
+    assert.equal(await p.locator('[data-act=from] b').innerText(),'常服普票入口');
+    assert.equal(await p.locator('[data-act=to] b').innerText(),id);
   };
   const verifyFrame=async(selector,visibleHeight)=>{
     await delay(120);
@@ -113,7 +141,9 @@ async function run(engine,url) {
     });
     await act('choose','壹A01');
     await snap('detail');
-    await act('save');await act('dest');await visible('.steps');
+    await act('save');
+    assert.equal(await p.evaluate(()=>window.locationRequests),0,'search and save requested location');
+    await routeFromEntry('dest','壹A01');
     assert.match(await p.locator('.steps').innerText(),/7.1 馆 01 门/);
     await snap('route');
     for(const id of ['1','2','1','2']){
@@ -152,10 +182,13 @@ async function run(engine,url) {
     stage='offline reopen';
     if(worker){
       await p.close();await fresh(ctx);
-      await tab('save');await visible('.wishLine');await act('wishGo','壹A01');await visible('.steps');await act('back');
+      await tab('save');await visible('.wishLine');
     }else{
       assert.equal(await p.locator('[data-act=wishCloud]').count(),0);
     }
+    const savedRequests=requests.length;
+    await routeFromEntry('wishGo','壹A01');await act('back');
+    assert.equal(requests.length,savedRequests,'offline wish route tried the network');
     await ctx.setOffline(false);
     assert.equal(posts.length,0,'cloud is opt-in');
     if(testCloud&&secure){
@@ -229,7 +262,7 @@ async function run(engine,url) {
     assert.equal(await p.locator('.wishLine').count(),1);
     assert.match(await p.locator('.wishLine').innerText(),/保留备注/);
     assert.equal(await p.locator('.wishTick').getAttribute('aria-checked'),'true');
-    await act('wishGo','贰T69');await visible('.steps');await old.close();
+    await routeFromEntry('wishGo','贰T69');await old.close();
     stage='startup recovery';
     const fault=await browser.newContext(cfg);
     await fault.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null});

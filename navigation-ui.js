@@ -47,9 +47,9 @@
     if(loc.arrival)return '已结束导航，请核对现场标识。';
     if(t.reason==='restricted')return '目前位置受单向通行限制，请重新选起点。';
     if(t.reason==='unroutable')return '当前位置无法接入通道，请重新选起点。';
-    if(t.reason==='outside')return '定位超出馆内地图。已到所选起点时可手动确认。';
+    if(t.reason==='outside')return s.from?.k==='position'?'定位超出馆内地图，请按眼前的地点校准。':'定位超出馆内地图。已到所选起点时可手动确认。';
     if(t.reason==='direction')return '手机朝向与路线不符，已暂停估算。请确认位置。';
-    if(t.paused)return '位置已过期或累计误差较大，请重新定位或确认起点。';
+    if(t.paused)return '位置已过期或累计误差较大，请重新定位或按地点校准。';
     if(estimating(loc)){
       const basis=t.uncertain?'按步数沿蓝线估算':'按步数和朝向估算';
       const cause=loc.denied?'定位未授权':loc.geoMissing?'浏览器未提供定位':
@@ -97,7 +97,7 @@
     return '<div id="navBox" class="navBox">'+
       '<div class="navCaption"><b id="navQuality" role="status"></b><button class="mini" data-act="navRetry" hidden>重试</button></div>'+
       '<p id="navHint"></p><div id="navActions">'+
-      btn('navAnchor','我在起点 · '+W.MapCP.ui.esc(W.MapCP.nav.title(s.from)),'mini')+
+      (s.from.k==='position'?'':btn('navAnchor','我在起点 · '+W.MapCP.ui.esc(W.MapCP.nav.title(s.from)),'mini'))+
       btn('navPick','按地点校准','mini')+
       btn('navArrive','确认到达','mini')+
       '</div></div>';
@@ -133,7 +133,7 @@
     box.querySelector('[data-act="navRetry"]').hidden=!(loc.denied||loc.motion==='denied'||loc.motion==='unavailable'||loc.noMotionData||
       !loc.geoMissing&&(t.paused||(!loc.waiting&&!loc.hasSignal)));
     const anchor=box.querySelector('[data-act="navAnchor"]'),arrive=box.querySelector('[data-act="navArrive"]');
-    anchor.hidden=(['manual','steps'].includes(t.source)&&!t.paused)||t.near||(!t.paused&&t.p&&loc.hasSignal&&t.source!=='last');
+    if(anchor)anchor.hidden=(['manual','steps'].includes(t.source)&&!t.paused)||t.near||(!t.paused&&t.p&&loc.hasSignal&&t.source!=='last');
     arrive.hidden=!t.near;
     const left=Math.max(0,r.dist-t.progress);
     set(document.querySelector('#page .summary strong'),paused?'—':String(Math.round(left)));
