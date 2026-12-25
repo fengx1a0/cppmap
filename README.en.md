@@ -1,32 +1,53 @@
 # AisleMap · 逛展地图
 
-Mobile positioning, walking estimates and local-first wish lists for exhibition maps. The original application **小多web** was created by **多不会 (duobuhui)**. This unofficial adaptation is maintained by fengx1a0.
+The original application **小多web** was created by **多不会 (duobuhui)**. AisleMap is maintained by fengx1a0. This unofficial mobile map covers the ground floor of the National Exhibition and Convention Center in Shanghai for COMICUP 33.
 
-[CP33 map](https://111.229.150.20/cpmap/) · [iPhone field test](https://111.229.150.20/cpmap/check/) · [中文](README.md)
+[Live map](https://111.229.150.20/cpmap/) · [iPhone field test](https://111.229.150.20/cpmap/check/) · [中文](README.md) · [MIT license](LICENSE)
 
-This release contains the independently developed modules, the same standalone field test used on the site, a synthetic corridor and a small sample catalog. The original interface, CP33 catalog and routing implementation remain outside this distribution. The sample catalog cannot exchange wish codes with the live edition.
+The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.1.0 build verification](docs/releases/v1.1.0.md).
 
-## Quick start
+## Run locally
 
-Use Node.js 22.2 or later and Python 3.10 or later with SQLite. The core tests use standard libraries.
+Use Python 3.10 or later with SQLite. The npm commands require Node.js 22.2 or later.
 
 ```sh
 git clone https://github.com/fengx1a0/cppmap.git
 cd cppmap
-npm test
-npm run test:position
-npm run test:venue
 npm start
 ```
 
-Open [the local field test](http://127.0.0.1:8787/) on your computer. To test a phone, serve the single file built by `npm run build` at `dist/check/index.html` over HTTPS. In Safari, try three walks of a measured 20 m segment. For a stationary test, collect 30–60 seconds of readings. Copy the summary to a Mac and run `pbpaste | node tools/compare-field.cjs`. Measurements stay on the device. A small spread does not establish absolute accuracy.
+Open the [map](http://127.0.0.1:8787/cpmap/) or [field test](http://127.0.0.1:8787/cpmap/check/). The preview listens on loopback. Press Ctrl+C to stop it and clean up the temporary backup database. Local browser storage persists. You can also use Python alone and select a different port.
 
-For automated mobile browser checks, install Chrome, run `npm ci`, then `npx playwright-core install webkit firefox` and `npm run test:field`. Test inputs are synthetic. Real iOS and Android permissions, radio conditions and indoor accuracy require field measurements.
+```sh
+python3 tools/build.py
+python3 -B tests/serve.py --preview --port 8787
+```
 
-## Integration
+For production, serve the map over HTTPS and keep the database outside the web root. The [deployment guide](deploy/README.md) covers Ubuntu, Nginx, systemd, certificates, renewal, rollback and the [backup API](server/README.md). Credentials and live user records are not distributed.
 
-- [Location manager](location.js) requests foreground position updates only after user action. It attempts a fresh reading after roughly three seconds without a suitable update. Browser scheduling and sensor availability can delay fixes.
-- [Tracking](tracker.js) and [motion](motion.js) use a known start, observed steps and optional heading. See the [route adapter](docs/adapter.md). Verify the floor, gate and final booth against signs.
-- [Wish lists](docs/wishes.md) work locally. The [backup API](server/README.md) uses a random device ID and a separate secret. A changed identity suspends automatic merging. No location trace enters a wish backup.
+## Using the map
 
-See the [MIT license](LICENSE), [attribution and third-party data terms](NOTICE.md), [contributing guide](CONTRIBUTING.md) and [security guidance](SECURITY.md). OpenStreetMap data excerpts are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), licensed under ODbL 1.0.
+- Search for a booth, street, exhibitor or service. Choose a destination and check your starting point. The default start represents regular admission after the ticket check in Hall 7.1.
+- Open the map before reaching the venue. Its current tab can work offline after loading. The HTTPS version also supports offline reopening once the map reports a complete cache and the browser retains it.
+- Start navigation explicitly. The browser provides foreground location fixes. After roughly three seconds without a suitable fix, the app tries to obtain a fresh reading. When signal drops, a known position and detected steps can support a labeled estimate. Verify gates and booth numbers against signs. A phone cannot reliably distinguish adjacent booths or floors.
+- Wish lists work locally. Device backup is optional. A changed or missing identity pauses automatic merging. Changing host, protocol or browser creates a separate storage context. Use a CP33 sharing code to copy selected places and optional notes. Visit status and credentials stay behind.
+
+## Build and verify
+
+`npm run build` produces `dist/index.html`, `dist/sw.js` and `dist/check/index.html`. Browser tests use Google Chrome installed locally and the Playwright WebKit and Firefox engines. These tests use phone viewports and synthetic inputs. Field accuracy requires measurements on site.
+
+```sh
+npm ci
+npx playwright-core install webkit firefox
+npm test
+npm run test:routes
+npm run test:mobile
+npm run test:navigation
+npm run test:system
+CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes
+npm run test:field
+```
+
+Run `node tools/replay-position.cjs` to reproduce 19 synthetic scenarios. For physical measurements, use the [field test](docs/field-test.md) and pipe the summary to `node tools/compare-field.cjs`. See the [positioning plan](docs/positioning-plan.md) for limits and suggested on-site checks.
+
+All project code is released under the [MIT License](LICENSE). See [attribution](NOTICE.md), [contributing](CONTRIBUTING.md) and [security guidance](SECURITY.md). OpenStreetMap data excerpts are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), licensed under ODbL 1.0.

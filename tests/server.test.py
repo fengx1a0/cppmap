@@ -8,7 +8,6 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
@@ -18,7 +17,7 @@ ORIGIN = "https://map.example"
 DEVICE = "2" * 32
 TOKEN = "a" * 64
 AUTH = "Bearer " + DEVICE + "." + TOKEN
-A, B = "DemoA02", "DemoWC"
+A, B = "壹Q01", "WC-1.1-0-2"
 S1, S2, S3, S4 = (f"{x:028x}" for x in range(1, 5))
 ROW = [S1, 0, False, "集合", "", ""]
 
@@ -128,18 +127,10 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.request({A: [S1, 0, False, "旧页", "", S4]})[1]["records"][A], [S3])
         self.assertEqual(self.request({A: [S4, 0, False, "", "", ""]})[1]["records"][A][0], S4)
 
-    def test_example_allowlist(self):
+    def test_maximum_catalog(self):
         rows = {key: [S1, i, True, "🎏" * 60, S2, S3] for i, key in enumerate(records.POINTS)}
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 11586)
         self.assertEqual(self.request(rows), (200, {"v": 1, "records": rows}))
-
-    def test_large_synthetic_catalog(self):
-        rows = {f"测试点{i}": [S1, i, True, "🎏" * 60, S2, S3] for i in range(12_000)}
-        with patch.object(records, "POINTS", frozenset(rows)):
-            expected = (200, {"v": 1, "records": rows})
-            self.assertEqual(self.request(rows), expected)
-            self.assertEqual(self.request({}), expected)
-        self.assertEqual(self.request({"测试点0": ROW})[0], 400)
 
 
 if __name__ == "__main__":

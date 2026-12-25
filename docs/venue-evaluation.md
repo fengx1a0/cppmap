@@ -46,7 +46,7 @@
 | [1.1](https://www.neccsh.com/cecsh/u/cms/www/202411/271626414bha.pdf)、[2.1](https://www.neccsh.com/cecsh/u/cms/www/202411/27162549v09q.pdf) | 05、08 | 19、16 | 18、15 |
 | [3](https://www.neccsh.com/cecsh/u/cms/www/202411/27162508j36i.pdf)、[4.1](https://www.neccsh.com/cecsh/u/cms/www/202411/27162450cwdp.pdf)、[5.1](https://www.neccsh.com/cecsh/u/cms/www/202411/27162424vqxj.pdf)、[6.1](https://www.neccsh.com/cecsh/u/cms/www/202411/271623444d9a.pdf)、[7.1](https://www.neccsh.com/cecsh/u/cms/www/202411/27162305lsd8.pdf)、[8.1](https://www.neccsh.com/cecsh/u/cms/www/202411/271620125odi.pdf) | 04、07 | 20、17 | 19、16 |
 
-旧版把大门偏好给了相邻门，项目中的门中心沿墙相差 31 米。CP33 部署版已修正外侧优先标记，保留原门中心和开口宽度。门扇符号不能推断 CP33 当日开放范围、通行净宽或是否允许穿行。该修正影响选路，不能提高手机传感器精度。
+旧版把大门偏好给了相邻门，项目中的门中心沿墙相差 31 米。当前 [floor.js](../floor.js) 已改外侧优先标记，保留原门中心和开口宽度。门扇符号不能推断 CP33 当日开放范围、通行净宽或是否允许穿行。该修正影响选路，不能提高手机传感器精度。
 
 ### 尺度与示意图的局限
 
@@ -57,14 +57,14 @@
 
 ## 复算
 
-项目根目录执行以下命令。默认只用 [脚本](../tools/venue-evaluation.cjs)附带的 10 个 OSM 节点与自测页门坐标，复算两轴、8.1 馆门中心和两馆相对门距。读图和完整平面比对属于 CP33 部署版的核验记录。公开版未附展商目录、图纸和整馆路网。
+项目根目录执行以下命令。默认只用 [脚本](../tools/venue-evaluation.cjs)附带的 10 个 OSM 节点和当前平面，无手机、无需网络。测试包括用于验证读图流程的合成灰度点阵。
 
 ```sh
 node tools/venue-evaluation.cjs
-node --test tests/geo.test.cjs
+node --test tests/geo.test.cjs tests/venue.test.cjs
 ```
 
-可选的外部复核只查询上述 10 个公开节点，不发送用户坐标。`--osm` 对节点版本和经纬度逐项核对，缺失或变更会报错。
+可选的外部复核只查询上述 10 个公开节点，不发送用户坐标。`--osm` 对节点版本和经纬度逐项核对，缺失或变更会报错。复查服务图需本机安装 Poppler，验证时使用 26.11.0。原图版权归发布方，项目不附原图。若文件摘要或版式变化，请先人工复核再读图。
 
 ```sh
 work=$(mktemp -d)
@@ -72,4 +72,11 @@ curl -fsSG --max-time 45 -A 'cpmap-venue-check/1.0' \
   --data-urlencode "data=$(node tools/venue-evaluation.cjs --query)" \
   https://overpass-api.de/api/interpreter -o "$work/osm.json"
 node tools/venue-evaluation.cjs --osm "$work/osm.json"
+
+curl -fsS --max-time 45 -o "$work/plan.pdf" \
+  https://www.ciie.org/resource/static/zbh/default/assets-2025/download/PDF/2025CIIEOn-SiteTranslationServicePointsDiagramEn.pdf
+shasum -a 256 "$work/plan.pdf"
+# 0d43200395f25228bfb2c984b5e7540dccf109da5eeb15383963c5d175a70efe
+pdftoppm -f 2 -l 2 -scale-to 2100 -singlefile -gray "$work/plan.pdf" "$work/plan"
+node tools/venue-evaluation.cjs --pgm "$work/plan.pgm"
 ```

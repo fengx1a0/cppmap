@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew the AisleMap HTTPS certificate and reload nginx
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/srv/cpmap/certbot/bin/certbot renew --cert-name cpmap --quiet --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"

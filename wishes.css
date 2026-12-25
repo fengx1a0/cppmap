@@ -1,0 +1,86 @@
+.wishHead,.wishStatus,.wishLine,.wishForm{margin:0 7px}
+.wishHead{display:flex;align-items:center;margin:8px 6px 6px;border-radius:14px;padding:11px 12px;background:#fff5d8;color:#172f40}
+.wishHead>div{flex:1;min-width:0}
+.wishHead strong{font-size:16px}
+.wishHead small{display:block;font-size:12px;color:#735920;font-variant-numeric:tabular-nums}
+.wishHead button{margin-left:6px;padding:0 10px;min-width:44px;height:44px;font-size:13px;font-weight:700;white-space:nowrap}
+.wishSend{background:#fff;color:#504019}
+.wishHead .ico,.wishGo .ico,.wishStatus .ico{margin-right:5px;width:16px;height:16px}
+.wishTrack{width:90%;max-width:175px;margin-top:5px;height:5px;border-radius:6px;background:#ebdfbf;overflow:hidden}
+.wishTrack i{display:block;height:100%;background:#0f947b}
+.wishHead+.filterbar{padding:3px 6px 1px}
+#app .wishHead+.filterbar button{height:40px;margin-bottom:2px;border-radius:20px}
+.wishLine,.wishStatus{display:flex;align-items:center;border-bottom:1px solid var(--line);min-height:64px}
+.wishLine.visited b{color:#587171}
+.wishTick,.wishEditKey{width:44px;height:44px;color:#5c7380}
+.wishTick{margin-left:-8px}
+.wishTick>span:first-child{display:block;width:20px;height:20px;border-radius:7px;border:1.5px solid #81969f;line-height:18px;font-weight:800}
+.wishTick[aria-checked=true]>span:first-child{background:#168470;border-color:#168470;color:white}
+.wishOption{width:auto;margin:4px 0 0;display:flex;justify-content:flex-start;font-size:13px;font-weight:600;color:var(--ink)}
+.wishOption>span:first-child{margin-right:8px}
+.wishPreview{width:100%;min-height:54px;height:auto;color:var(--ink)}
+.wishPreview>span:first-child{margin:0 12px;flex-shrink:0}
+.wishText{min-width:0;flex:1;display:block;text-align:left;padding:9px 4px;line-height:1.45;overflow-wrap:anywhere}
+.wishText b,.wishText small,.wishText em{display:block}
+.wishText small{font-size:12px;color:#566e7f;margin-top:2px}
+.wishText em{font-size:12px;color:#935814;font-style:normal;padding-top:3px;white-space:pre-wrap}
+.wishGo{min-height:44px;background:#e7f3f9;color:#125578;font-weight:700;font-size:12px;padding:0 9px}
+.wishEditKey .ico{width:17px}
+.wishStatus{background:#f2f7f6;border:none;border-radius:10px;min-height:44px;padding:0 6px;font-size:13px}
+.wishStatus .wishText{margin-left:6px}
+.wishStatus .ico{vertical-align:middle;display:inline-block}
+.wishEmpty{text-align:center;line-height:1.85;font-size:13px;color:#526b78;padding:19px 4px}
+.wishEmpty b{display:block;margin:8px 0;color:var(--ink);font-size:16px}
+.wishEmpty .ico{width:45px;height:45px;margin:auto;fill:#ffdb69;color:#294451}
+
+.wishStorage{border-radius:11px;margin:10px 6px 6px;padding:9px 11px;background:#f3f7f7;font-size:12px;color:#506979}
+.wishStorage.warning{background:#fff2dd;color:#804c10}
+.wishStorage>div{display:flex;align-items:center}
+.wishStorage strong{flex:1}
+.wishStorage p{line-height:1.65;margin:5px 0 0}
+.wishStorage .mini{margin-left:5px;min-height:38px;color:#116257;background:white}
+.wishStorage.warning>div{flex-wrap:wrap}
+.wishStorage.warning strong{flex-basis:100%;line-height:1.6}
+.wishStorage.warning .mini{margin:6px 5px 0 0}
+.wishForm{padding:8px 1px;color:#233f50;overflow-wrap:anywhere}
+.wishForm label{display:block;font-size:13px;font-weight:700;margin:6px 0}
+.wishForm label small{float:right;font-size:12px;font-weight:500;color:#566e7f}
+.wishForm textarea{display:block;width:100%;height:106px;border:1px solid #b3c7cf;background:#fbfcfd;border-radius:10px;padding:10px;resize:vertical;font:inherit;font-size:16px;line-height:1.45;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;touch-action:auto;color:var(--ink)}
+.wishForm textarea:focus{outline:2px solid #2582a0;outline-offset:1px}
+.wishForm #wishCode{font-family:ui-monospace,monospace;word-break:break-all}
+.wishForm .chips{padding-left:0;padding-right:0}
+.wishForm .chips button{padding:0 10px;min-height:36px}
+.wishForm p,.wishReport,.wishWarn{font-size:12px;line-height:1.65;color:#506979}
+.wishForm p{margin:7px 0 10px}
+.wishSelection{display:flex;align-items:center;margin:5px 8px}
+.wishSelection .mini{min-height:38px;margin-right:6px}
+.wishDanger{background:#b84332;color:#fff;font-weight:700}
+.cppProducts{font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.cppProducts>div{border-left:3px solid #e5b637;background:#fff8e6;margin:7px 0;padding:7px 10px;border-radius:2px 8px 8px 2px}
+.cppProducts small,.cppShort{display:block;font-size:12px;color:#526673;margin-top:3px}
+.cppShort{color:#11685d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wishReport,.wishWarn{border-radius:9px;padding:9px 12px;margin:5px 6px 8px;background:#eef6f6;font-weight:650;overflow-wrap:anywhere}
+.wishWarn{margin:10px 0;background:#fff2dd;color:#85511a;font-weight:450}
+#app.landscape .wishHead button{padding:0 7px}
+#app.landscape .wishSend .ico{display:none}
+@media(max-width:365px){
+ #panel .btnrow button.save{flex-basis:56px}
+ #panel #tabs .ico{display:none}
+ .wishHead{padding:9px}
+ .wishHead button{padding:0 7px}
+ .wishGo{padding:0 7px}
+}
+@media(max-height:490px){
+ .wishHead{margin-top:3px;padding:6px 10px}
+ .wishHead strong{font-size:14px}
+ .wishTrack{margin-top:3px}
+ .wishLine{min-height:52px}
+ .wishLine .wishText{padding:5px 3px}
+ .wishForm textarea{height:82px}
+}
+/* The usable height can be much smaller than the CSS viewport with the
+   landscape keyboard open. Keep the current line and the action row visible. */
+#app.keyboard.compact.landscape #panel.editing #page{padding-bottom:0}
+#app.keyboard.compact.landscape #panel.editing .pagehead{min-height:0;padding-top:0;padding-bottom:0}
+#app.keyboard.compact.landscape #panel.editing .pagehead .quiet{height:clamp(24px,calc(var(--usable) - 116px),32px)}
+#app.keyboard.compact.landscape #panel.editing textarea{height:clamp(36px,calc(var(--usable) - 88px),82px);padding:4px 8px}

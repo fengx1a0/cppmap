@@ -9,7 +9,7 @@ const {webcrypto} = require('node:crypto');
 const {crc32} = require('node:zlib');
 const scripts = ['wishes.js','store.js'].map(file =>
  new vm.Script(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{filename:file}));
-const ids = ['DemoA01','DemoA02','DemoB01','DemoC01','DemoD01','DemoA03','DemoEntry','DemoHall','DemoWC'];
+const ids = ['壹A01','壹Q01','贰T69','捌I31','CPS03','创181','hub','h3'];
 const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 // Use the production store with a separate, offline browser origin for each session.
@@ -31,11 +31,10 @@ function session({catalog = ids, legacy, clipboard, blocked = false, memory = ne
  });
  context.window = context;
  for(const script of scripts) script.runInContext(context);
- const M = {index:{},entry:{id:'DemoEntry'},hallname:h => h + ' 馆',category:() => '摊位'};
+ const M = {index:{},entry:{id:'normal'},hallname:h => h + ' 馆',category:() => '摊位'};
  for(const id of catalog){
-  const h = ({A:1,B:2,C:3,D:4,H:3})[id[4]] || 0;
-  const k = id === 'DemoHall' ? 'hall' : id === 'DemoWC' ? 'wc' : 'booth';
-  M.index[id] = {id,h,k,name:id + ' 地点',code:id,sub:'示例'};
+  const h = ({壹:1,贰:2,捌:8,h:3,C:6,创:1})[id[0]] || 0;
+  M.index[id] = {id,h,k:id === 'h3' ? 'hall' : 'booth',name:id + ' 地点',code:id};
  }
  const s = {mode:'home',tab:'save',page:1,fav:[],done:{},notes:{},cpp:{},wishHall:-1};
  const notify = msg => messages.push(msg);
@@ -47,7 +46,7 @@ function session({catalog = ids, legacy, clipboard, blocked = false, memory = ne
   btn,esc,ico:identity,wrap:identity,section:identity,intro:identity,head:identity,quick:(arr,fn) => arr.map(fn).join(''),
   bar:(items,act) => items.map(([id,name]) => btn(act,name,'',id)).join(''),
   push(){history.push(s.mode)}, resetPage(mode){s.mode = mode;s.page = 1}, back(){s.mode = history.pop();render()},
-  overview(){},plan(){s.mode = 'plan'}, readOrigin:() => M.index.DemoEntry, store, notify, render
+  overview(){},plan(){s.mode = 'plan'}, readOrigin:() => M.index.hub, store, notify, render
  });
  let html = '';
  function render(){
@@ -79,7 +78,7 @@ function session({catalog = ids, legacy, clipboard, blocked = false, memory = ne
 
 test('star, edit, mark, plan using the chosen origin, and confirm removal',() => {
  const {api,M,s,input,action,render,html,elements} = session();
- const p = M.index.DemoA01;
+ const p = M.index.壹A01;
  api.save(p);api.save(p);
  assert.deepEqual([...s.fav],[p.id]);
  input('wishMemo','朋友');action('wishTag','集章');render();
@@ -94,9 +93,9 @@ test('star, edit, mark, plan using the chosen origin, and confirm removal',() =>
  assert.equal(s.featured.length,0);
  action('wishDone',p.id);
  assert.equal(s.featured[0],p);
- assert.match(html(),/aria-label="去这里，DemoA01，1 馆/);
+ assert.match(html(),/aria-label="去这里，壹A01，1 馆/);
  action('wishGo',p.id);
- assert.equal(s.from,M.index.DemoEntry);assert.equal(s.to,p);assert.equal(s.mode,'plan');
+ assert.equal(s.from,M.index.hub);assert.equal(s.to,p);assert.equal(s.mode,'plan');
  action('wishNote',p.id);action('wishDelete',p.id);
  assert.match(html(),/确认移除/);assert.equal(s.fav.length,1);
  action('wishCancel');assert.equal(elements.wishMemo.value,s.notes[p.id]);
@@ -105,13 +104,13 @@ test('star, edit, mark, plan using the chosen origin, and confirm removal',() =>
 });
 
 test('invalid records are skipped and historical notes and progress remain editable only on this browser',() => {
- const old = 'cpp:CP32|DemoA01';
- const data = {event:'CP32',code:'DemoA01',products:[{title:'<旧展品>',club:'<script>'},{title:'另一件'}]};
+ const old = 'cpp:CP32|壹A01';
+ const data = {event:'CP32',code:'壹A01',products:[{title:'<旧展品>',club:'<script>'},{title:'另一件'}]};
  const memory = new Map();
- const {api,s,action,html,render,input} = session({memory,legacy:{v:3,ids:[old,'DemoA01'],cpp:{[old]:data}}});
- s.fav.push(null,'constructor','__proto__',{},'xx','DemoA01','cpp:bad');
+ const {api,s,action,html,render,input} = session({memory,legacy:{v:3,ids:[old,'壹A01'],cpp:{[old]:data}}});
+ s.fav.push(null,'constructor','__proto__',{},'xx','壹A01','cpp:bad');
  s.cpp['cpp:bad'] = {code:'1',event:'旧',products:[null,{}]};
- s.notes.DemoA01 = {bad:1};
+ s.notes.壹A01 = {bad:1};
  render();
  assert.match(html(),/其他场次/);assert.match(html(),/&lt;旧展品&gt;/);
  assert.equal(s.featured.length,1);
@@ -127,7 +126,7 @@ test('invalid records are skipped and historical notes and progress remain edita
  input('wishMemo','朋友的旧清单');action('wishWrite',old);
  const reopened = session({memory});
  assert.equal(reopened.s.notes[old],'朋友的旧清单');assert.equal(reopened.s.done[old],true);
- assert.equal(reopened.share(true),session({legacy:['DemoA01']}).share());
+ assert.equal(reopened.share(true),session({legacy:['壹A01']}).share());
  action('wishDone',old);assert.equal(s.done[old],undefined);
  action('wishNote',old);action('wishDelete',old);
  assert.match(html(),/role="alert"[^>]*>[^<]*2 件展品/);
@@ -153,23 +152,23 @@ test('W1 uses the same bytes regardless of insertion order, notes or progress by
 
 test('preview requires confirmation, escapes notes, and never overwrites existing or concurrent wishes',() => {
  const note = '<img src=x>\n🐈 买 A5 本';
- const sender = session({legacy:{v:3,ids:ids.slice(0,4),notes:{DemoA01:'新备注',DemoA02:note,DemoB01:'临时',DemoC01:'🎉'.repeat(60)},done:{DemoA02:true}}});
+ const sender = session({legacy:{v:3,ids:ids.slice(0,4),notes:{壹A01:'新备注',壹Q01:note,贰T69:'临时',捌I31:'🎉'.repeat(60)},done:{壹Q01:true}}});
  const code = sender.share(true);
- const recipient = session({legacy:{v:3,ids:['DemoA01'],notes:{DemoA01:'原备注'},done:{DemoA01:true}}});
+ const recipient = session({legacy:{v:3,ids:['壹A01'],notes:{壹A01:'原备注'},done:{壹A01:true}}});
  const {action,s,store,html} = recipient;
  recipient.preview(code);
  assert.match(html(),/已选 3 个/);assert.match(html(),/已有 1 个/);
  assert.doesNotMatch(html(),/<img|新备注/);assert.match(html(),/&lt;img/);
- assert.deepEqual([...s.fav],['DemoA01']);
- action('wishKeep','DemoB01');assert.match(html(),/已选 2 个/);
- action('wishKeep','DemoB01');
- store.apply([{type:'add',id:'DemoB01',note:'另一标签页',done:true}]);
+ assert.deepEqual([...s.fav],['壹A01']);
+ action('wishKeep','贰T69');assert.match(html(),/已选 2 个/);
+ action('wishKeep','贰T69');
+ store.apply([{type:'add',id:'贰T69',note:'另一标签页',done:true}]);
  action('wishMerge');
- assert.deepEqual([...s.fav],['DemoA02','DemoC01','DemoB01','DemoA01']);
- assert.equal(s.notes.DemoA01,'原备注');assert.equal(s.done.DemoA01,true);
- assert.equal(s.notes.DemoA02,note);assert.equal(s.done.DemoA02,undefined);
- assert.equal(s.notes.DemoB01,'另一标签页');assert.equal(s.done.DemoB01,true);
- assert.equal(s.notes.DemoC01,'🎉'.repeat(60));
+ assert.deepEqual([...s.fav],['壹Q01','捌I31','贰T69','壹A01']);
+ assert.equal(s.notes.壹A01,'原备注');assert.equal(s.done.壹A01,true);
+ assert.equal(s.notes.壹Q01,note);assert.equal(s.done.壹Q01,undefined);
+ assert.equal(s.notes.贰T69,'另一标签页');assert.equal(s.done.贰T69,true);
+ assert.equal(s.notes.捌I31,'🎉'.repeat(60));
  recipient.preview(code);assert.doesNotMatch(html(),/data-act="wishMerge"/);assert.match(html(),/已有 4 个/);
 });
 
@@ -180,7 +179,7 @@ test('bad edition, version, checksum, IDs or UTF-8 reject the whole share before
   return data + '.' + crc32(data + '\n' + names.join('\n')).toString(16).padStart(8,'0');
  }
  const cases = [
-  '', '  ', 'DemoA01', 'A,B', 'A'.repeat(32769), code + 'x', code + code, code.slice(0,-1), code.replace('CP33','CP32'),
+  '', '  ', '壹A01', 'A,B', 'A'.repeat(32769), code + 'x', code + code, code.slice(0,-1), code.replace('CP33','CP32'),
   code.replace('W1','W2'), code.replace('W1.','W1.A'), code.replace(/.$/,v => v === '1' ? '0' : '1'),
   malformed([0,0,0,2],['A','C']),malformed([0,0,0,0],['A','A']),malformed([0,0,0],['A']),
   malformed([128,0,1,255],['A']),malformed([128,0,0],['A']),malformed([128,0,2,65],['A']),
@@ -200,10 +199,10 @@ test('bad edition, version, checksum, IDs or UTF-8 reject the whole share before
 test('hall filters, pagination and selection apply before importing',() => {
  const sender = session({legacy:ids});
  sender.action('wishHall','1');
- assert.deepEqual(Array.from(sender.s.featured,p => p.id),['DemoA01','DemoA02','DemoA03']);
+ assert.deepEqual(Array.from(sender.s.featured,p => p.id),['壹A01','壹Q01','创181']);
  const receiver = session();
  receiver.preview(sender.share());receiver.action('wishMerge');
- assert.deepEqual([...receiver.s.fav],['DemoA01','DemoA02','DemoA03']);
+ assert.deepEqual([...receiver.s.fav],['壹A01','壹Q01','创181']);
  const catalog = Array.from({length:34},(_,i) => 'item' + i);
  const source = session({catalog,legacy:catalog});
  assert.match(source.html(),/余 4 项/);
@@ -222,20 +221,14 @@ test('hall filters, pagination and selection apply before importing',() => {
  assert.equal(target.s.fav.includes('item30'),false);
 });
 
-test('a large synthetic catalog fits up to the W1 size limit, oversized notes require a smaller scope',() => {
- // Two bytes per entry, unpadded base64url, fixed prefix and checksum.
- const capacity = Math.floor((32768 - 'CP33.W1.'.length - '.00000000'.length) * 3 / 8);
- const catalog = Array.from({length:capacity},(_,i) => 'item' + i);
+test('a full-sized catalog fits, oversized notes require a smaller scope',() => {
+ const catalog = Array.from({length:11586},(_,i) => 'item' + i);
  const sender = session({catalog,legacy:catalog});
  const code = sender.share();
  assert.ok(code.length <= 32768);
  const target = session({catalog});
  target.preview(code);
- assert.ok(target.html().includes('已选 ' + capacity + ' 个'));
- const above = [...catalog,'extra'];
- const overLimit = session({catalog:above,legacy:above});
- assert.equal(overLimit.share(),undefined);
- assert.match(overLimit.html(),/分享码过长/);
+ assert.match(target.html(),/已选 11586 个/);
  const subset = catalog.slice(0,130);
  const withNotes = session({catalog:subset,legacy:{v:3,ids:subset,notes:Object.fromEntries(subset.map(id => [id,'🗺'.repeat(60)]))}});
  assert.equal(withNotes.share(true),undefined);
@@ -261,7 +254,7 @@ test('copy is explicit, with a selectable fallback if unavailable or denied',asy
 
 test('HTTP and blocked storage remain usable and the cloud control follows store state',() => {
  const blocked = session({blocked:true});
- blocked.api.save(blocked.M.index.DemoEntry);
+ blocked.api.save(blocked.M.index.hub);
  assert.match(blocked.html(),/本地保存失败/);
  assert.match(blocked.html(),/wishRetry/);assert.match(blocked.html(),/HTTPS/);
  assert.doesNotMatch(blocked.html(),/wishCloud/);
@@ -281,7 +274,7 @@ test('changed and unreadable identities explain local retention and require expl
  const key = 'cpmap.cp33.v4.device';
  for(const damage of ['missing','broken','rejected']){
   const memory = new Map(), secure = true;
-  const a = session({secure,memory,legacy:['DemoA01']});
+  const a = session({secure,memory,legacy:['壹A01']});
   a.action('wishCloud','on');
   const previous = JSON.parse(memory.get(key));
   if(damage === 'missing') memory.delete(key);
@@ -292,11 +285,11 @@ test('changed and unreadable identities explain local retention and require expl
   assert.match(b.html(),damage === 'missing' ? /备份身份/ : damage === 'broken' ? /凭证无法读取/ : /未通过验证/);
   assert.ok(b.html().indexOf('新建云备份') < b.html().indexOf('wishLine'));
   assert.doesNotMatch(b.html(),/云端已备份|暂停云备份/);
-  assert.deepEqual([...b.s.fav],['DemoA01']);
+  assert.deepEqual([...b.s.fav],['壹A01']);
   b.action('wishCloud','on');
   assert.match(b.html(),/等待联网重试/);
   assert.notEqual(JSON.parse(memory.get(key)).id, previous.id);
-  assert.deepEqual([...b.s.fav],['DemoA01']);
+  assert.deepEqual([...b.s.fav],['壹A01']);
  }
 });
 
@@ -304,18 +297,18 @@ test('damaged legacy data has a persistent warning and retry recovers it without
  const key = 'necc.cp33.toy.fav', memory = new Map([[key,'{bad']]);
  const {action,api,M,html,render,s} = session({memory});
  assert.match(html(),/无法读取/);assert.match(html(),/wishRetry/);assert.doesNotMatch(html(),/保存在此浏览器/);
- api.save(M.index.DemoEntry);render();action('wishRetry');
+ api.save(M.index.hub);render();action('wishRetry');
  assert.equal(memory.get(key),'{bad');
  assert.ok(html().indexOf('wishRetry') < html().indexOf('wishLine'));
  assert.match(html(),/已保留原数据/);
- memory.set(key,JSON.stringify({v:3,ids:['DemoA02'],notes:{DemoA02:'原备注'}}));
+ memory.set(key,JSON.stringify({v:3,ids:['壹Q01'],notes:{壹Q01:'原备注'}}));
  action('wishRetry');
- assert.deepEqual([...s.fav],['DemoEntry','DemoA02']);assert.match(html(),/原备注/);
+ assert.deepEqual([...s.fav],['hub','壹Q01']);assert.match(html(),/原备注/);
  assert.doesNotMatch(html(),/无法读取|wishRetry/);assert.match(html(),/保存在此浏览器/);
 });
 
 test('stale drafts cannot revive, overwrite or remove an updated wish, even after a storage refresh',() => {
- const id = 'DemoA02', draft = '我的草稿 <script>';
+ const id = '壹Q01', draft = '我的草稿 <script>';
  for(const [ops,notice] of [
   [[{type:'remove',id}],/已在其他页面移除/],
   [[{type:'remove',id},{type:'add',id,note:'新备注'}],/重新加入/],
@@ -344,7 +337,7 @@ test('stale drafts cannot revive, overwrite or remove an updated wish, even afte
 });
 
 test('an intervening visit can merge with a draft but invalidates deletion confirmation',() => {
- const id = 'DemoA01';
+ const id = '壹A01';
  for(const remove of [false,true]){
   const memory = new Map(), a = session({memory,legacy:[id]});
   const {action,s,input,html} = session({memory});

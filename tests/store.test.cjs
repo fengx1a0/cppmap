@@ -7,11 +7,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
-const catalog = ids => ({index: Object.fromEntries(ids.map(id => [id, {id}]))});
-const demo = catalog([
-  'DemoA01', 'DemoA02', 'DemoA03', 'DemoB01', 'DemoC01', 'DemoD01',
-  'DemoEntry', 'DemoHall', 'DemoWC'
-]);
+const app = {};
+app.window = app;
+for (const file of ['floor.js', 'map.js']) vm.runInNewContext(source(file), app, {filename: file});
+const M = app.MapCP;
 const script = new vm.Script(source('store.js'), {filename: 'store.js'});
 const LEGACY = 'necc.cp33.toy.fav';
 const PREFIX = 'cpmap.cp33.v4.';
@@ -19,7 +18,7 @@ const DEVICE = PREFIX + 'device';
 const OWNER = PREFIX + 'owner';
 const JOURNAL = PREFIX + 'journal';
 const BATCH = PREFIX + 'batch.';
-const A = 'DemoA02', B = 'DemoB01', C = 'DemoWC', X = 'cpp:CP32|X';
+const A = '壹Q01', B = '贰T69', C = 'WC-1.1-0-2', X = 'cpp:CP32|X';
 const cpp = {event: 'CP32', code: 'X', products: [{title: '朋友专辑', club: '旧社团', heat: '2', extra: '保留'}]};
 const plain = value => JSON.parse(JSON.stringify(value));
 const add = (id, note) => ({type: 'add', id, note});
@@ -41,7 +40,7 @@ class Storage extends Map {
   batches() { return [...this.keys()].filter(k => k.startsWith(BATCH)); }
 }
 
-function browser(storage = new Storage(), options = {}, M = demo) {
+function browser(storage = new Storage(), options = {}) {
   const messages = [], changes = [], requests = [], events = {}, timers = new Map(), s = {};
   let serial = 0;
   const env = {
@@ -73,21 +72,15 @@ function browser(storage = new Storage(), options = {}, M = demo) {
   return {s, store, messages, changes, requests, timers, run, fire, env, storage};
 }
 
-test('demo IDs match the example server allowlist', () => {
-  assert.deepEqual(Object.keys(demo.index).sort(), source('server/points.txt').trim().split(/\r?\n/));
-});
-
-test('both demo IDs and a large synthetic catalog survive one batch without opting in', () => {
-  const large = catalog(Array.from({length: 12_000}, (_, i) => '测试点' + i));
-  for (const M of [demo, large]) {
-    const ids = Object.keys(M.index);
-    const a = browser(undefined, {}, M);
-    assert.equal(a.store.apply(ids.map(id => add(id))), ids.length);
-    assert.deepEqual([...browser(a.storage, {}, M).s.fav], ids);
-    assert.equal(a.storage.batches().length, 1);
-    assert.equal(a.requests.length, 0);
-    assert.equal(a.storage.has(DEVICE), false);
-  }
+test('all current point IDs survive a batch and match the server whitelist', () => {
+  const ids = Object.keys(M.index);
+  assert.deepEqual(ids.slice().sort(), source('server/points.txt').trim().split('\n'));
+  const a = browser();
+  assert.equal(a.store.apply(ids.map(id => add(id))), ids.length);
+  assert.deepEqual([...browser(a.storage).s.fav], ids);
+  assert.equal(a.storage.batches().length, 1);
+  assert.equal(a.requests.length, 0);
+  assert.equal(a.storage.has(DEVICE), false);
 });
 
 test('legacy arrays, version 3, CPP metadata and other events migrate without touching their source', () => {
@@ -116,7 +109,7 @@ test('legacy arrays, version 3, CPP metadata and other events migrate without to
 });
 
 test('quarantine invalid/future data, retain usable entries and original values', () => {
-  for (const raw of ['{bad', '{"v":99,"ids":["DemoA02"]}', '{"ids":"bad"}']) {
+  for (const raw of ['{bad', '{"v":99,"ids":["壹Q01"]}', '{"ids":"bad"}']) {
     const disk = new Storage([[LEGACY, raw], [BATCH + 'broken', 'null'], [DEVICE, 'broken']]);
     const a = browser(disk);
     assert.ok(a.messages.length);

@@ -5,9 +5,13 @@ const { readFileSync } = require('node:fs');
 const { Script, createContext } = require('node:vm');
 
 const read = name => readFileSync(require.resolve('../' + name + '.js'), 'utf8');
-const { M, K, origin, finish, far } = require('../examples/corridor.cjs');
-const start = Date.UTC(2025, 0, 1);
-const route = M.nav.route(origin, finish);
+const start = Date.parse('2026-12-26T11:00:00+08:00');
+const floor = {};
+for (const name of ['floor', 'map']) Function('window', 'Date', read(name))(floor, { now: () => start });
+const { MapCP: map, HallKit: halls } = floor;
+map.nav.init();
+// This real route follows y = 0, so x is also the travelled distance in metres.
+const route = map.nav.route('hub', 'east');
 const scripts = ['geo', 'motion', 'tracker', 'location', 'navigation-ui'].map(name => new Script(read(name), { filename: name + '.js' }));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
@@ -67,14 +71,14 @@ function phone(t, { secure = true, userAgent = iphone, online = true, permission
   if(setup)setup(win);
   const context = createContext(win);
   for (const script of scripts) script.runInContext(context);
-  const loc = win.CPLocation.create(M, K, kind => updates.push(kind));
+  const loc = win.CPLocation.create(map, halls, kind => updates.push(kind));
   t.after(() => {
     assert.deepEqual(leaks, [], '定位数据不能进入网络、地址栏或持久存储');
     for (const raw of writes) {
       const fix = JSON.parse(raw);
       assert.deepEqual(Object.keys(fix).sort(), ['accuracy', 'at', 'p']);
       assert.ok(fix.accuracy > 0 && fix.accuracy <= 15 && fix.p.length === 2);
-      assert.ok(K.zoneAt(...fix.p) > 0, '会话缓存只保留场馆内的平面坐标');
+      assert.ok(halls.zoneAt(...fix.p) > 0, '会话缓存只保留场馆内的平面坐标');
     }
   });
 
@@ -211,7 +215,7 @@ test('缓存恢复及手动确认后都拒绝更早采集、但刚刚回调的�
   p.fix(26, 4, start - 3000);
   assert.equal(p.view.track.lastFix.at, start);
   assert.equal(p.writes.length, 1);
-  assert.ok(p.loc.confirmOrigin(origin));
+  assert.ok(p.loc.confirmOrigin(map.hub));
   p.fix(20, 4, start + 500);
   assert.equal(p.view.track.source, 'manual');
   assert.equal(p.view.track.progress, 0);
@@ -316,7 +320,7 @@ test('定位被拒绝后不再请求，掉线时确认起点才能推步，主�
   assert.equal(p.active.size, 0);
   assert.equal(p.watches.length, 1);
   assert.equal(p.loc.confirmOrigin({ at: [1200, 0] }), false);
-  assert.ok(p.loc.confirmOrigin(origin));
+  assert.ok(p.loc.confirmOrigin(map.hub));
   p.walk();
   assert.equal(p.view.track.source, 'steps');
   assert.ok(p.view.track.progress > 1 && p.view.track.progress < 8);
@@ -342,7 +346,7 @@ test('缺少定位接口或同步抛出 SecurityError 时保留手动起点，�
     await flush();
     assert.equal(p.view.denied, securityError);
     assert.equal(p.view.motion, 'denied');
-    assert.ok(p.loc.confirmOrigin(origin));
+    assert.ok(p.loc.confirmOrigin(map.hub));
     p.walk();
     assert.equal(p.view.track.source, 'manual');
     assert.equal(p.view.track.progress, 0);
@@ -378,7 +382,7 @@ test('运动被拒不影响定位刷新，不重复弹窗，明确重试获准�
 
 test('无信号时可确认当前路线的展馆门，校准后拒绝旧读数且不写入定位缓存', t => {
   const p = phone(t, { online: false });
-  const inside = M.nav.route(origin, far);
+  const inside = map.nav.route('hub', '贰T69');
   const door = inside.stops.findIndex(stop => stop.kind === 'door');
   assert.ok(door > 0);
   p.loc.begin(route);
@@ -532,7 +536,7 @@ test('在终点附近收到权限拒绝、馆外报告或长时间挂起后，�
     assert.equal(p.view.track.near, false, reason);
     p.loc.arrive();
     assert.ok(p.view.guiding && !p.view.arrival);
-    assert.ok(p.loc.confirmOrigin(origin));
+    assert.ok(p.loc.confirmOrigin(map.hub));
   }
 });
 
@@ -649,7 +653,7 @@ test('补取期间切换系统保留进度，挂起、重新校准、拒绝和�
   requests[1].fail({code:1});assert(!p.view.denied);
   assert(p.loc.chooseLandmark());p.win.emit('online');p.advance(3000);
   assert.equal(requests.length,3);p.resources(0);
-  assert(p.loc.resumeAt(route,origin));p.advance(500);
+  assert(p.loc.resumeAt(route,map.hub));p.advance(500);
   requests[2].ok(p.position(25));
   assert.equal(p.view.track.progress,0);assert.equal(p.view.track.source,'manual');
   p.fail(2);p.win.emit('online');p.fail(1);
@@ -666,7 +670,7 @@ test('无实测步数不假报步行估算，有步数时卡片与收起摘要�
   const summary=()=>ui.summary(p.view),hint=()=>ui.currentText({loc:p.view});
   p.loc.begin(route);await flush();p.fail(2);
   p.walk();assert.equal(p.view.track.p,null);assert.doesNotMatch(summary(),/步行估算/);
-  p.loc.confirmOrigin(origin);p.advance(3000);
+  p.loc.confirmOrigin(map.hub);p.advance(3000);
   assert.equal(p.view.track.progress,0);assert.doesNotMatch(summary(),/步行估算/);
   p.walk();assert.match(summary(),/步行估算.*手机步数/);assert.match(hint(),/按步数沿蓝线估算/);
   const distance=p.view.track.progress;p.advance(10000);
@@ -713,11 +717,11 @@ test('按地标重新校准时暂停采集，返回原卡不重复请求运动�
   assert.equal(p.loc.resumeAt(null,null),false);p.resources(1);
   assert.equal(p.prompts.length,2);
   p.fail(1);
-  const r=M.nav.route(far,origin);
+  const r=map.nav.route('贰T69','壹A01');
   p.loc.chooseLandmark();
   assert.ok(p.loc.resumeAt(r,r.from));assert.equal(p.active.size,0);assert.equal(p.win.count('devicemotion'),1);
   assert.ok(p.view.denied);assert.equal(p.view.track.source,'manual');
-  assert.equal(p.view.track.route.to.id,origin.id);
+  assert.equal(p.view.track.route.to.id,'壹A01');
   assert.equal(p.prompts.length,2);
   p.loc.stop();p.resources(0);
 });
@@ -797,7 +801,7 @@ test('Android 待系统授权时不自动撤销重订，先收到回调后再处
 
 test('Firefox 低频线性加速度仍可计步，空壳与全零重力不能虚报有效运动数据',async t=>{
   const p=phone(t,{userAgent:android,setup:directEvents});
-  p.loc.begin(route);await flush();p.loc.confirmOrigin(origin);
+  p.loc.begin(route);await flush();p.loc.confirmOrigin(map.hub);
   const blank={x:null,y:null,z:null};
   for(let i=0;i<100;i++){
     p.advance(100);
@@ -829,7 +833,7 @@ test('Android 当前页缺少部分或全部接口时按可用能力降级',asyn
     if(missing==='gps'){
       assert.equal(p.view.geoMissing,true);
       p.advance(65000);assert.equal(p.watches.length,0);
-      p.loc.confirmOrigin(origin);p.walk();assert(p.view.track.progress>1);
+      p.loc.confirmOrigin(map.hub);p.walk();assert(p.view.track.progress>1);
     }else{
       p.resources(1,0,1);p.fix(4);assert(p.view.hasSignal);
       assert.equal(p.view.motion,'unsupported');
@@ -851,7 +855,7 @@ test('Chrome 无有效运动数据时，用户重试才切换加速度计，后�
   p.loc.begin(route);await flush();
   p.advance(12000);assert(p.view.noMotionData);assert.equal(devices.length,0);
   p.loc.retry();await flush();
-  p.loc.confirmOrigin(origin);
+  p.loc.confirmOrigin(map.hub);
   const first=devices[0];assert(first.running);p.resources(1,0,1);
   for(let i=0;i<190;i++){
     p.advance(20);
@@ -892,7 +896,7 @@ test('撤销定位时丢弃系统位置和衍生路线，只保留用户明确�
   for(const manual of [false,true]){
     const p=phone(t,{userAgent:android,setup:directEvents});
     p.loc.begin(route);await flush();p.fix(1);
-    if(manual)p.loc.confirmOrigin(origin);
+    if(manual)p.loc.confirmOrigin(map.hub);
     p.walk();assert.equal(p.view.track.source,'steps');
     p.fail(1);
     assert.equal(p.cache.size,0);assert.equal(p.view.track.lastFix,null);
@@ -905,17 +909,17 @@ test('撤销定位时丢弃系统位置和衍生路线，只保留用户明确�
 test('系统锁定竖屏时，应用内横屏开关也会校正手机上沿指向',async t=>{
   const p=phone(t,{userAgent:android,setup:directEvents});
   p.loc.begin(route);await flush();p.fix(2);
-  const prev=M.screen;
+  const prev=map.screen;
   try{
     for(const rotation of [0,90,0]){
-      M.screen={rotation};
+      map.screen={rotation};
       for(let n=0;n<10;n++){
         p.advance(100);
         p.win.emit('deviceorientationabsolute',{absolute:true,alpha:300,beta:0,gamma:0});
       }
       assert(Math.abs(p.view.track.heading-p.win.CPGeo.magneticBearing(60+rotation))<.01);
     }
-  }finally{M.screen=prev;p.loc.stop()}
+  }finally{map.screen=prev;p.loc.stop()}
 });
 
 const systemPreference = 'cpmap.nav.system.v1';
@@ -1034,7 +1038,7 @@ test('切换时清理安卓备用传感器，后台不重启，明文入口不�
 test('实测与手动地标冲突时明确提示保留校准点，随后说明按步估算和恢复',async t=>{
   const p=phone(t),hint=()=>p.win.CPNavUI.currentText({loc:p.view});
   p.loc.begin(route);await flush();
-  p.loc.confirmOrigin(origin);
+  p.loc.confirmOrigin(map.hub);
   p.advance(3000);p.fix(20);
   assert.match(hint(),/暂用校准点/);
   p.walk();assert.match(hint(),/定位与校准点不符，按步数/);

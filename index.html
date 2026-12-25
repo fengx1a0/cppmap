@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>逛展地图 AisleMap · CP33</title>
+<meta name="application-name" content="逛展地图 AisleMap">
+<meta name="description" content="CP33 国家会展中心（上海）非官方平面地图。离线找摊、心愿单和步行路线。">
+<meta name="author" content="fengx1a0 · 原版小多web作者 多不会（duobuhui）">
+<style>
+html,body{margin:0;width:100%;height:100%;background:#e5eeeb;color:#182b38;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+#loading{position:absolute;z-index:15;left:50%;top:48%;transform:translate(-50%,-50%);text-align:center;width:94%;max-width:410px}
+#loading b{font:italic 950 34px Arial,sans-serif;letter-spacing:-1.8px}
+#loading p{margin:10px 0;color:#44606c;font-size:14px}#loading small{color:#59727b}
+#loading svg{display:block;width:86px;margin:0 auto 18px}#loading rect{stroke-width:3;stroke:#264553}
+.bar{width:180px;margin:25px auto 12px;border-radius:6px;height:5px;background:#c9d9d7;overflow:hidden}
+.bar i{display:block;width:6%;height:100%;background:#edab22;border-radius:6px}
+[hidden],#app[hidden]{display:none!important}
+</style>
+<meta name="theme-color" content="#e1ece9">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./map.css">
+<link rel="stylesheet" href="./wishes.css">
+<link rel="stylesheet" href="./search.css">
+<link rel="stylesheet" href="./navigation.css">
+</head>
+<body>
+<div id="loading" role="status">
+ <svg viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(45 48 48)"><rect x="8" y="8" width="37" height="37" rx="10" fill="#9ecdf1"/><rect x="51" y="8" width="37" height="37" rx="10" fill="#ffb489"/><rect x="51" y="51" width="37" height="37" rx="10" fill="#8dd7c2"/><rect x="8" y="51" width="37" height="37" rx="10" fill="#ffda59"/></g><circle cx="48" cy="48" r="12" fill="#fffdf2" stroke="#233d4d" stroke-width="3"/></svg>
+ <b>逛展地图</b>
+ <p>国家会展中心（上海） · CP33</p>
+ <div class="bar"><i id="readybar"></i></div>
+ <div class="progressSteps" aria-hidden="true"><span>场馆</span><span>摊位</span><span>服务</span><span>路线</span><span>心愿</span></div>
+ <small id="loadtext">正在加载场馆与摊位</small><span id="ratio">0%</span>
+ <div><button id="reloadMap" class="accent" hidden>重新加载</button></div>
+ <noscript><p>开启 JavaScript 后可搜索摊位和规划路线。</p></noscript>
+</div>
+<main id="app" hidden>
+ <div id="stage" aria-label="展馆地图，拖动平移，双指缩放或旋转">
+  <canvas id="overlay" tabindex="0" aria-label="八馆场地图，方向键平移，按加减号缩放"></canvas>
+ </div>
+ <section id="panel" class="card" aria-label="逛展导航">
+  <button id="grip" data-act="grip" aria-label="展开或收拢面板"><i></i></button>
+  <header id="mast">
+   <button data-act="home" class="brand" aria-label="CP33 平面地图 国家会展中心（上海），回到全馆地图">
+    <svg class="logo" viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="#192f40" stroke-width="2.55" stroke-linejoin="round">
+     <path d="M4 17 18 12 34 18 48 13 48 43 34 48 18 42 4 47Z" fill="#ffcf39"/>
+     <path d="M18 12V42L34 48V18Z" fill="#ffeb94"/><path d="M10 36 14 31 23 35 34 33 42 27" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.2 4"/>
+     <path d="M27 2C20 2 15 7 15 14C15 21 27 31 27 31S39 21 39 14C39 7 34 2 27 2Z" fill="#fff"/>
+     <circle fill="#ff7647" cx="27" cy="14" r="4.7"/>
+    </svg>
+    <span class="brandtext"><span class="wordmark">CP33</span><span class="edition">平面地图</span>
+    <span class="venue">国家会展中心（上海）<i></i></span></span>
+   </button>
+   <button data-act="info" class="quiet" title="地图说明" aria-label="地图说明" data-icon="info"></button>
+  </header>
+  <div id="lookup">
+   <div class="searchbox">
+    <button class="quiet" id="searchLead" aria-label="搜索" data-icon="search" data-act="search"></button>
+    <input type="search" enterkeyhint="search" autocapitalize="off" autocorrect="off" id="search" placeholder="搜索摊号、街道、展商" maxlength="48" autocomplete="off" spellcheck="false" aria-label="搜索摊号、街道、展商或服务">
+    <button class="quiet" data-icon="x" aria-label="清空搜索" data-act="clear" id="clear" hidden></button>
+   </div>
+   <button id="plan" data-act="plan" class="accent" title="规划路线"><span data-icon="path"></span>路线</button>
+  </div>
+  <nav id="tabs" aria-label="地图分类"></nav>
+  <section id="page" aria-live="polite"></section>
+  <button id="fold" data-act="fold" aria-label="收起列表" data-icon="left"></button>
+ </section>
+ <aside id="tools" aria-label="地图操作">
+  <button data-act="screen" class="screenKey card" hidden><span data-icon="screen"></span><b>横屏</b></button>
+  <button type="button" id="clean" data-act="clean" class="cleanKey card" aria-label="全屏隐藏界面" title="全屏隐藏界面" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><path class="restore" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/></svg></button>
+  <button id="compass" class="card" data-act="north" aria-label="恢复北向" title="恢复北向">
+   <svg viewBox="0 0 54 54" fill="none" aria-hidden="true"><text x="27" y="12" text-anchor="middle" font-weight="800" font-size="10" fill="#253c4e">N</text><path d="M27 15 34 32 27 28 20 32Z" fill="#f55338"/><path d="M27 44 20 32 27 28 34 32Z" fill="#25414f"/><path d="M5 28h4m36 0h4" stroke="#a3b0b5" stroke-width="1.4"/></svg>
+  </button>
+  <button class="card" id="locate" data-act="locate" data-icon="center" aria-label="定位到我的位置" aria-pressed="false" hidden></button>
+  <div class="card stack" id="zoom">
+   <button data-act="plus" aria-label="放大" title="放大" data-icon="plus"></button>
+   <button data-act="minus" aria-label="缩小" title="缩小" data-icon="minus"></button>
+  </div>
+  <button data-act="fit" class="card" id="fit" aria-label="回到全图" data-icon="fit" title="回到全图"></button>
+ </aside>
+ <div id="scale"><b>50 m</b><i></i></div>
+ <button id="locateReadout" class="card" data-act="navReadout" hidden></button>
+ <div id="toaster" role="status" hidden></div>
+ <button id="floatInfo" aria-label="地图说明" data-icon="info" data-act="info" hidden></button>
+ <section id="cpAccess" role="dialog" aria-modal="true" aria-label="CP33 入场指引" hidden></section>
+</main>
+<script src="./boot.js"></script>
+<script src="./event.js"></script>
+<script src="./floor.js"></script>
+<script src="./store.js"></script>
+<script src="./wishes.js"></script>
+<script src="./map.js"></script>
+<script src="./geo.js"></script>
+<script src="./motion.js"></script>
+<script src="./tracker.js"></script>
+<script src="./location.js"></script>
+<script src="./navigation-ui.js"></script>
+<script src="./drawing.js"></script>
+<script src="./cards.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

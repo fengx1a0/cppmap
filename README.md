@@ -1,54 +1,80 @@
 # 逛展地图 · AisleMap
 
-手机展会地图的定位、步行估算与心愿单组件。**原版应用「小多web」，原版作者多不会（duobuhui）。** 本项目由 fengx1a0 改编维护，非活动或场馆官方产品。
+**原版应用「小多web」由多不会（duobuhui）制作。** 逛展地图 AisleMap 由 fengx1a0 改编维护，面向 COMICUP 33 国家会展中心（上海）一层。此为非官方手机平面地图。
 
-[打开 CP33 地图](https://111.229.150.20/cpmap/) · [iPhone 定位自测](https://111.229.150.20/cpmap/check/) · [English](README.en.md) · [更新记录](CHANGELOG.md)
+[打开 HTTPS 地图](https://111.229.150.20/cpmap/) · [HTTP 入口](http://111.229.150.20/cpmap/) · [iPhone 自测页](https://111.229.150.20/cpmap/check/) · [English](README.en.md) · [MIT 许可证](LICENSE)
 
-这里发布独立开发的组件、与线上一致的自测页、示例和测试。线上 CP33 还使用原版界面、路网和展商目录，这些内容未随公开版分发。示例走廊和心愿点位只用于开发，无法复原线上场次或生成兼容的分享码。
+本仓库包含线上 CP33 的完整源码。八馆平面、11,586 个固定点位、步行路网、入场指引和心愿单可在浏览器内使用。定位、计步和路线校正都在手机上计算。启用云备份时，Python 服务使用独立的 SQLite 数据库保存心愿。
 
-## 先试一次
+## 本机运行
 
-有 iPhone 时，在 Safari 中打开[自测页](https://111.229.150.20/cpmap/check/)，量一段 20 米直线走三轮。再在任意地点静置 30 秒，观察位置波动。到馆后可选 8.1 馆的 01、04、07 门和另一翼的 1.1 馆 05 门，比较读数和地图的偏差。每处用一层门中心附近允许停留的位置，不要阻挡通行。
-
-只有 Mac 时可以直接跑合成测试。需要 Node.js 22.2 以上和带 SQLite 的 Python 3.10 以上。运行时不依赖第三方库。
+需 Python 3.10 或以上版本并支持 SQLite。推荐使用 Node.js 22.2 以上和 npm。
 
 ```sh
 git clone https://github.com/fengx1a0/cppmap.git
 cd cppmap
-npm test
-npm run test:position
-npm run test:venue
 npm start
 ```
 
-打开 [127.0.0.1 的本地自测页](http://127.0.0.1:8787/)。`npm start` 只监听本机，按 Ctrl+C 停止。单独运行 `npm run build` 可生成 `dist/check/index.html`，发布到自己的 HTTPS 站点即可在手机上测试。手机不能用 Mac 的回环地址访问，局域网明文网址通常也无法获取传感器。
+打开[本地完整地图](http://127.0.0.1:8787/cpmap/)或[本地定位自测](http://127.0.0.1:8787/cpmap/check/)。服务只监听本机，按 Ctrl+C 停止后会清理临时备份数据库。浏览器里的心愿保留在原站点。首次启动只使用标准库。也可直接执行下面两条命令，端口占用时改用其他端口。
 
-iPhone 点「复制摘要」后，将文字放到 Mac 的剪贴板。运行 `pbpaste | node tools/compare-field.cjs` 汇总多轮测量。工具不会上传摘要或改写校准参数。至少有三个不同的参考点时，可以用其余点预测留出的点，检查固定偏移能否复现。
+```sh
+python3 tools/build.py
+python3 -B tests/serve.py --preview --port 8787
+```
 
-## 能做什么
+正式上线请按[部署与回退手册](deploy/README.md)配置 HTTPS、备份服务和证书续期。仓库包含部署模板和点位白名单，证书与用户数据由各部署实例自行管理。[核对 v1.1.0 线上构建](docs/releases/v1.1.0.md)。
 
-| 路径 | 用途 |
-| --- | --- |
-| [location.js](location.js) · [navigation-ui.js](navigation-ui.js) | 按用户操作申请定位和运动权限，识别 iOS 与安卓，允许手动选择。前台约 3 秒没有可用新位置时尝试补取 |
-| [geo.js](geo.js) · [motion.js](motion.js) · [tracker.js](tracker.js) | 场馆坐标、步伐、方向、路线匹配、估算暂停与到达判断。接入自己的路网参见[适配器](docs/adapter.md) |
-| [tools/field](tools/field) · [compare-field.cjs](tools/compare-field.cjs) | 直线步测、静置散布、地图参考点偏差和多轮对照 |
-| [store.js](store.js) · [wishes.js](wishes.js) | 本机优先的心愿编辑、导入导出、冲突处理和离线重试，详见[接入说明](docs/wishes.md) |
-| [server](server/README.md) | Python 和 SQLite 同源备份服务。用户主动开启后，使用随机 UID 和独立凭证。UID 缺失或变更时保留本机清单，暂停原备份 |
+## 逛展时怎么用
 
-**定位边界**　网页接收手机系统位置，不能强制卫星每三秒给出新坐标。定位失效后，只有可靠起点与真实步数都可用时才推算。无方向时无法判断是否走错岔路。相邻摊位可仅隔一米，到达时请认门号和摊牌。模拟成绩不能用作现场精度承诺。
+1. 联网打开 HTTPS 页面。看到地图后，当前页面可断网查摊、看入场图、算路线和改心愿。地图说明显示「本版已缓存」后，在浏览器保留缓存期间也能离线重开同一地址。明文 HTTP 入口请保留已打开的页面。
+2. 输入摊号、街道、企业名、服务或门牌。支持全角、简写、分馆和类别筛选。普通同人摊号按场地图推算，街道名称不能代替社团名。
+3. 搜到目标点「去这里」，默认从 7.1 馆常服普票检票后的位置出发。可以改起点、换向、选大路或大门。7.1 馆的出馆、每日上海时间 15 点后的西步道分流按图示计算。所有通行、门禁与排队请服从现场指引。
+4. 需要跟随时点「开始导航」。用户可在路线卡核对识别出的系统，或手选 iOS 和安卓。位置失效时会说明使用的估算依据。有偏差时点「我在此门」或「按地点校准」。手机位置只能辅助认路，最终请核对摊号和门牌。
+5. 在心愿单里记备注、标记已逛、按馆筛选。要换浏览器或地址，先在原页面复制以 `CP33.W1.` 开头的分享码，再在新页面选择「粘贴分享码」并确认导入。可选附加备注，已逛状态、设备凭证和旧展品不会随码转移，已有条目不会被覆盖。
 
-[现场测试步骤](docs/field-test.md) · [汇总工具](docs/compare-field.md) · [场馆核验](docs/venue-evaluation.md) · [坐标配准](docs/positioning.md) · [运动信号](docs/motion.md)
+## 身份与数据
 
-## 浏览器回归
+- 本地编辑无需 UID 或登录。主动开启备份后才生成随机 UID 和独立凭证。服务端保存凭证摘要以及本场心愿、备注、进度、删除版本，不接收定位和运动轨迹。
+- UID 消失、变化、绑定冲突或凭证无效时暂停同步，以本地清单为准。选「新建云备份」才会使用新的身份。绑定仍然有效时可恢复丢失的本地记录。断网的改动保存在本机，联网后重试。
+- HTTP、HTTPS、不同 IP、浏览器和设备相互隔离。彻底清除站点数据会一并清除本地清单和凭证。云端副本无法通过 UID 单独取回。请另存心愿分享码。浏览器禁止存储时，只能在当前页面保留未保存的改动。
 
-测试使用 WebKit、Chrome、Firefox 的手机视口及受控传感器事件。需先安装本机 Google Chrome，以下命令安装锁定的测试依赖和其余两个引擎。只测 WebKit 可使用 `CPMAP_ENGINES=webkit npm run test:field`。
+[备份接口及迁移边界](server/README.md) · [导航与权限](docs/navigation.md) · [定位可行性和验收](docs/positioning-plan.md) · [iPhone 实测步骤](docs/field-test.md)
+
+## 开发与复验
+
+手机自动化使用本机 Google Chrome 及 Playwright 管理的 WebKit、Firefox。以下测试默认在本机运行，涉及备份和传感器时使用临时数据库及合成输入。
 
 ```sh
 npm ci
 npx playwright-core install webkit firefox
+npm run build
+npm test
+npm run test:routes
+npm run test:mobile
+npm run test:navigation
+npm run test:system
+CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes
 npm run test:field
 ```
 
-## 许可和参与
+- 主页面、离线更新与独立测量页分别输出到 `dist/index.html`、`dist/sw.js`、`dist/check/index.html`。地图界面和运行所需的样式、数据、脚本在构建时内联。
+- `node tools/replay-position.cjs` 复算 19 个合成场景。`node tools/venue-evaluation.cjs` 核对场馆轴线和门距。iPhone 复制摘要到 Mac 后，运行 `pbpaste | node tools/compare-field.cjs`。见[定位复演](docs/position-replay.md)、[场馆资料](docs/venue-evaluation.md)和[摘要汇总](docs/compare-field.md)。
+- 可用 `CPMAP_URL` 指定有权验收的地址。用线上地址运行时，默认跳过真实备份写入。任何启用线上测试写入的操作都要隔离测试身份并只清理经核验的合成记录。浏览器引擎模拟不能代替真机或场馆测量。
 
-代码适用 [MIT](LICENSE)。OSM 地理数据摘录 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，适用 ODbL 1.0。参见[署名和许可范围](NOTICE.md)、[参与开发](CONTRIBUTING.md)与[安全说明](SECURITY.md)。
+## 代码结构
+
+| 模块 | 职责 |
+| --- | --- |
+| `index.html`、`boot.js`、`sw.js`、`tools/build.py` | 启动、单文件打包、版本校验与离线缓存 |
+| `floor.js`、`map.js`、`event.js` | 八馆平面、11,586 个固定点、搜索、路网与场次规则 |
+| `drawing.js`、`cards.js`、`app.js` 与样式 | 地图手势、手机键盘、五栏、地点及路线卡 |
+| `geo.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
+| `store.js`、`wishes.js`、`server/` | 心愿单、文字码、本机记录和可选备份 |
+| `tools/field/`、`tests/`、`deploy/` | 手机自测、自动回归和发布脚本 |
+
+## 许可与贡献
+
+所有项目代码均采用 [MIT 许可证](LICENSE)。原版应用为多不会（duobuhui）创作的「小多web」。地理数据来源与第三方资料详见[署名说明](NOTICE.md)。
+
+[参与开发](CONTRIBUTING.md) · [版本说明](CHANGELOG.md) · [安全说明](SECURITY.md)

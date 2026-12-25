@@ -4,21 +4,23 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const window = {};
-for (const file of ['tools/field/doors.js', 'geo.js']) {
+for (const file of ['floor.js', 'map.js', 'geo.js']) {
   Function('window', readFileSync(join(__dirname, '..', file), 'utf8'))(window);
 }
-const { CPGeo: geo, CPFieldDoors: doors } = window;
+const { CPGeo: geo, MapCP: map } = window;
 const near = (a, b, epsilon) => assert.ok(Math.abs(a - b) <= epsilon, [a, b].join(' ≈ '));
 
-test('中央广场为原点，24 个门中心来回转换保持平面米坐标', () => {
+test('中央广场为原点，一层场馆和寻路点来回转换保持平面米坐标', () => {
   assert.deepEqual(geo.project(...geo.origin), [0, 0]);
   assert.deepEqual(geo.unproject(0, 0), geo.origin);
-  assert.equal(doors.length,24);
-  assert.equal(new Set(doors.map(d=>d.hall+"-"+d.id)).size,24);
-  for (const { pos: at } of doors) {
+  for (const { at } of Object.values(map.index)) {
     const [x, y] = geo.project(...geo.unproject(...at));
     near(x, at[0], 1e-6);
     near(y, at[1], 1e-6);
+  }
+  for (const hall of map.H.slice(1)) {
+    const ll = geo.unproject(...hall.center);
+    assert.equal(map.hallAt(...geo.project(...ll)), hall.id);
   }
 });
 
