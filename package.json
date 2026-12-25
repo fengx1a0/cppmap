@@ -1,0 +1,30 @@
+{
+  "name": "aislemap",
+  "version": "1.0.0",
+  "private": true,
+  "description": "逛展地图 AisleMap · Mobile navigation, local-first wish lists and a phone field test for exhibition venues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fengx1a0/cppmap.git"
+  },
+  "homepage": "https://github.com/fengx1a0/cppmap#readme",
+  "bugs": {
+    "url": "https://github.com/fengx1a0/cppmap/issues"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.2.0"
+  },
+  "scripts": {
+    "build": "python3 tools/build.py --field",
+    "start": "npm run build && python3 -m http.server 8787 --bind 127.0.0.1 --directory dist/check",
+    "test": "node --test --test-concurrency=1 tests/*.test.cjs && python3 -B tests/server.test.py",
+    "test:position": "node examples/replay.cjs",
+    "test:venue": "node tools/venue-evaluation.cjs",
+    "test:field": "node tests/field-browser.cjs",
+    "compare:field": "node tools/compare-field.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

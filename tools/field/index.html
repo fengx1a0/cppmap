@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e5eeeb">
+<meta name="format-detection" content="telephone=no">
+<title>iPhone 定位自测 · 逛展地图 AisleMap</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./field.css">
+</head>
+<body>
+<main>
+ <header>
+  <svg viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="#192f40" stroke-width="2.55" stroke-linejoin="round">
+   <path d="M4 17 18 12 34 18 48 13 48 43 34 48 18 42 4 47Z" fill="#ffcf39"/>
+   <path d="M18 12V42L34 48V18Z" fill="#ffeb94"/>
+   <path d="M10 36 14 31 23 35 34 33 42 27" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.2 4"/>
+   <path d="M27 2C20 2 15 7 15 14C15 21 27 31 27 31S39 21 39 14C39 7 34 2 27 2Z" fill="#fff"/>
+   <circle fill="#ff7647" cx="27" cy="14" r="4.7"/>
+  </svg>
+  <div><b>逛展地图 <em>AisleMap</em></b><h1>iPhone 定位自测</h1></div>
+ </header>
+ <section class="card" aria-label="测量">
+  <div class="modes" role="group" aria-label="测试方式">
+   <button id="walkMode" aria-pressed="true">直线步测</button>
+   <button id="stillMode" aria-pressed="false">静止定位</button>
+  </div>
+  <div id="walkOptions">
+   <label>已量好的直线
+    <select id="distance" autocomplete="off">
+     <option value="10">10 米</option>
+     <option value="20" selected>20 米</option>
+     <option value="30">30 米</option>
+     <option value="50">50 米</option>
+    </select>
+   </label>
+   <p>在起点允许访问运动数据，等提示后自然直走。到终点停稳，点「走完了」。无需到展馆。</p>
+  </div>
+  <div id="stillOptions" hidden>
+   <label>观测点
+    <select id="target" autocomplete="off">
+     <option value="local">任意地点 · 只测散布</option>
+     <option value="center">中央广场 · 圆庭中心</option>
+    </select>
+   </label>
+   <label>静置时长
+    <select id="duration" autocomplete="off">
+     <option value="30">30 秒</option>
+     <option value="60">60 秒</option>
+    </select>
+   </label>
+   <p id="stillHint"></p>
+  </div>
+  <div id="readout">
+   <strong id="primary">准备步测</strong>
+   <div id="detail">只用运动传感器，不读取位置。</div>
+  </div>
+  <p id="status" role="status"></p>
+  <div class="actions">
+   <button class="accent" id="start">开始步测</button>
+   <button id="cancel" hidden>取消</button>
+   <button class="accent" id="stop" hidden>走完了</button>
+  </div>
+  <noscript>请开启 JavaScript 后再测量。</noscript>
+ </section>
+ <section class="card" id="reports" hidden>
+  <div class="line"><h2>本页摘要</h2><button id="clear">清空</button></div>
+  <pre id="summary"></pre>
+  <button id="copy">复制摘要</button>
+  <p role="status" id="copyStatus"></p>
+ </section>
+ <footer>
+  <p>请用 iPhone 的 Safari 打开，保持亮屏。切到后台会结束本轮。测量只在本页进行，不上传、不写入导航记录。刷新会清空摘要。</p>
+  <p>场馆参考点取自国家会展中心（上海）一层平面图。地图预留的 10 米并非误差上限，无法据此确认摊位。</p>
+  <p>坐标参考 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>。</p>
+ </footer>
+</main>
+<script src="./doors.js"></script>
+<script src="../../geo.js"></script>
+<script src="../../motion.js"></script>
+<script src="./field.js"></script>
+</body>
+</html>

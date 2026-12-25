@@ -1,0 +1,455 @@
+// Mobile browsers, foreground use only. Position data never enters the wish
+// journal, service worker, URL or backend. No sensor access on page load.
+(function(W){
+  'use strict';
+  // Privacy browsers can hide individual fields or throw on property access.
+  // A mobile hint alone doesn't identify an OS. Never fingerprint the device.
+  function read(object,field){
+    try{return object?.[field]}catch(_){return undefined}
+  }
+  function detect(nav){
+    const text=value=>typeof value==='string'?value:'';
+    const ua=text(read(nav,'userAgent')),platform=text(read(nav,'platform'));
+    const hint=text(read(read(nav,'userAgentData'),'platform'));
+    const ios=/\b(iPhone|iPod|iPad)\b/i.test(ua)||/^(iPhone|iPod|iPad|iOS)$/i.test(platform)||
+      /^(iOS|iPadOS)$/i.test(hint)||(platform==='MacIntel'&&read(nav,'maxTouchPoints')>1);
+    const android=/\b(Android|Adr)\b/i.test(ua)||/^Android$/i.test(hint)||/^Android$/i.test(platform);
+    return ios===android?'':ios?'ios':'android';
+  }
+  const systemKey='cpmap.nav.system.v1';
+  const refreshEvery=3000;
+  const known=id=>id==='ios'||id==='android';
+  const refused=e=>e?.code===1||e?.name==='NotAllowedError'||e?.name==='SecurityError';
+  function create(M,K,update) {
+    const nav=W.navigator,doc=W.document,geo=W.CPGeo;
+    let mode='auto',detected=detect(nav);
+    try{
+      const saved=W.localStorage.getItem(systemKey);
+      if(known(saved))mode=saved;
+    }catch(_){}
+    const secure=read(W,'isSecureContext')===true;
+    const upgrade=!secure&&W.location?.protocol==='http:';
+    const motionEvents=!!read(W,'DeviceMotionEvent')||'ondevicemotion' in W;
+    const view={secure,upgrade,geoMissing:!('geolocation' in nav),temporary:false,
+      get mode(){return mode},
+      get detected(){return detected},
+      get system(){return mode==='auto'?detected:mode},
+      get ios(){return this.system==='ios'},
+      get android(){return this.system==='android'},
+      get mobile(){return !!this.system},
+      get accelerometer(){return this.android&&typeof read(W,'Accelerometer')==='function'},
+      get canGuide(){return this.mobile&&(upgrade||secure&&(!this.geoMissing||motionEvents||this.accelerometer))},
+      on:false,guiding:false,follow:false,motion:'off',
+      track:null,denied:false,waiting:false,hasSignal:false,arrival:false};
+    const key='cpmap.cp33.lastfix.1';
+    let tracker,detector,watch=null,loop=null,session=0,watchEpoch=0;
+    let replyAt=0,signalAt=0,bearingAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
+    let suspended=false,geoDenied=false,motionAt=0,choosing=false;
+    let sampleReady=false,singleOnly=false,pendingSample=null,nextFixAt=0;
+    let motionEpoch=0,sensor=null,useSensor=false;
+    function selectSystem(id,{temporary=false}={}){
+      if(!known(id)&&id!=='auto')return false;
+      const previous=view.system;
+      if(id==='auto')detected=detect(nav);
+      mode=id;
+      view.temporary=temporary;
+      if(!temporary){
+        try{
+          const store=W.localStorage;
+          if(id==='auto')store.removeItem(systemKey);
+          else store.setItem(systemKey,id);
+          view.temporary=store.getItem(systemKey)!==(id==='auto'?null:id);
+        }catch(_){view.temporary=true}
+      }
+      if(previous===view.system||!view.on)return true;
+      if(!view.mobile||!view.canGuide){
+        stop({quiet:true,forget:true});
+        return true;
+      }
+      if(view.guiding){
+        // Retain the existing watch and route progress. Don't request any
+        // permission here or attach a late grant from the previous mode.
+        motionEpoch++;stopSensors();bearingAt=0;view.track.heading=null;
+        useSensor=false;
+        if(view.motion==='asking')view.motion='unavailable';
+        if(!motionEvents&&view.motion!=='denied'){
+          view.motion=view.accelerometer?'unavailable':'unsupported';
+        }
+        view.noMotionData=false;
+        listenMotion();listenOrientation();
+      }
+      return true;
+    }
+    function remembered(){
+      try{
+        const fix=JSON.parse(W.sessionStorage.getItem(key));
+        if(fix && !tracker.restore(fix,Date.now()))W.sessionStorage.removeItem(key);
+      }catch(_){}
+    }
+    function keep(fix){
+      try{
+        if(fix)W.sessionStorage.setItem(key,JSON.stringify(fix));
+        else W.sessionStorage.removeItem(key);
+      }catch(_){}
+    }
+    function clearWatch(){
+      watchEpoch++;
+      sampleReady=singleOnly=false;pendingSample=null;
+      W.removeEventListener('online',online);
+      if(watch!=null){
+        try{nav.geolocation.clearWatch(watch)}catch(_){}
+        watch=null;
+      }
+    }
+    function stopSensors(){
+      W.removeEventListener('deviceorientation',orientation);
+      W.removeEventListener('deviceorientationabsolute',orientation);
+      W.removeEventListener('devicemotion',motion);
+      if(sensor){
+        const old=sensor;sensor=null;
+        old.onreading=old.onerror=null;
+        try{old.stop()}catch(_){}
+      }
+      if(detector)detector.reset();
+    }
+    function release(){
+      clearWatch();clearInterval(loop);loop=null;
+      stopSensors();
+    }
+    function stop({arrived=false,quiet=false,forget=false}={}){
+      session++;release();suspended=choosing=false;
+      view.on=view.guiding=view.follow=view.waiting=false;
+      view.arrival=arrived;
+      if(view.track)view.track.running=false;
+      if(!arrived)view.track=null;
+      if(forget)keep(null);
+      if(!quiet)update(arrived?'arrive':'stop');
+    }
+    function refresh(what){
+      if(!view.on||suspended)return;
+      if(view.track.arrived){stop({arrived:true});return}
+      update(what);
+    }
+    function signal(result){
+      const now=Date.now(),t=view.track,old=t.lastFix,route=t.route;
+      // Geolocation timestamps normally use epoch milliseconds. Some WebKit
+      // providers send epoch microseconds. Only convert values near this epoch,
+      // then still enforce the same freshness and ordering checks in fix().
+      if(Number.isFinite(result?.timestamp)&&Math.abs(result.timestamp/1000-now)<86400000){
+        result={coords:result.coords,timestamp:result.timestamp/1000};
+      }
+      if(tracker.fix(result,now)){
+        failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
+        nextFixAt=Math.max(nextFixAt,signalAt+refreshEvery);
+        if(pendingSample)pendingSample.superseded=true;
+        if(t.lastFix && t.lastFix!==old)keep(t.lastFix);
+        const stride=tracker.takeStride();
+        if(stride)detector.calibrate(stride);
+        const {heading,speed}=result.coords;
+        if(Number.isFinite(heading)&&heading>=0&&heading<360&&Number.isFinite(speed)&&speed>.65)bearingAt=now;
+        refresh(route!==t.route?'route':'fix');
+      }else if(t.reason){
+        view.hasSignal=false;view.waiting=false;refresh('quality');
+      }
+    }
+    function denied(){
+      geoDenied=view.denied=true;view.waiting=view.hasSignal=false;
+      clearWatch();keep(null);
+      tracker.revoke();
+      if(!view.guiding){stop({quiet:true});update('denied');return}
+      refresh('route');
+    }
+    // A watch may stay silent on a stationary phone. One uncached request
+    // also serves as the independent second reading needed near the goal.
+    // getCurrentPosition cannot be cancelled, so release invalidates its token.
+    function sample(force=false){
+      if(!view.on||(!view.guiding&&!singleOnly)||suspended||doc.hidden||!sampleReady||geoDenied||pendingSample)return;
+      const now=Date.now();
+      if(now<nextFixAt&&(!force||view.hasSignal))return;
+      nextFixAt=now+(view.guiding?refreshEvery:12000);
+      const token={superseded:false};
+      pendingSample=token;
+      function failed(e){
+        if(pendingSample!==token)return;
+        pendingSample=null;
+        if(refused(e))return denied();
+        // An older timeout must not undo a fix delivered by the watch.
+        if(token.superseded||(!view.hasSignal&&!view.waiting))return;
+        view.waiting=view.hasSignal=false;
+        tracker.lose(e?.code===3?'timeout':'unavailable');
+        refresh('quality');
+      }
+      try{
+        nav.geolocation.getCurrentPosition(p=>{
+          if(pendingSample!==token)return;
+          pendingSample=null;signal(p);
+        },failed,{enableHighAccuracy:true,maximumAge:0,timeout:2500});
+      }catch(err){failed(err)}
+    }
+    function online(){sample(true)}
+    function subscribe(){
+      if(!view.on||geoDenied||suspended)return;
+      clearWatch();replyAt=failedAt=0;
+      nextFixAt=Date.now()+refreshEvery;
+      const id=watchEpoch,valid=()=>view.on&&!suspended&&id===watchEpoch;
+      let canSample=false;
+      function unavailable(e){
+        if(!valid())return;
+        if(refused(e))return denied();
+        sampleReady=canSample;
+        view.waiting=view.hasSignal=false;
+        failedAt=Date.now();
+        tracker.lose(e&&e.code===3?'timeout':'unavailable');
+        refresh('quality');
+      }
+      try{
+        const api=nav.geolocation;
+        const canWatch=typeof read(api,'watchPosition')==='function';
+        const single=typeof read(api,'getCurrentPosition')==='function';
+        view.geoMissing=!canWatch&&!single;
+        if(view.geoMissing){
+          if(!view.guiding){stop({quiet:true});update('missing');return}
+          unavailable();return;
+        }
+        if(!canWatch){
+          // Some embedded browsers expose one-shot location only. The first
+          // request remains tied to the user's start gesture.
+          singleOnly=sampleReady=true;
+          if(view.guiding)W.addEventListener('online',online);
+          nextFixAt=0;
+          sample();
+          return;
+        }
+        canSample=view.guiding&&single;
+        const next=api.watchPosition(p=>{
+          if(valid()){sampleReady=canSample;replyAt=Date.now();failedAt=0;signal(p)}
+        },unavailable,
+          {enableHighAccuracy:true,maximumAge:0,timeout:12000});
+        if(!valid()){api.clearWatch(next);return}
+        watch=next;
+        if(canSample){
+          W.addEventListener('online',online);
+          // Until a callback or an explicit grant, silence may simply mean
+          // the user is still considering the browser's permission prompt.
+          try{
+            nav.permissions?.query?.({name:'geolocation'}).then(status=>{
+              if(valid()&&read(status,'state')==='granted')sampleReady=true;
+            },()=>{});
+          }catch(_){}
+        }
+      }catch(err){unavailable(err)}
+    }
+    function displayAngle(){
+      const screen=W.screen?.orientation;
+      const angle=Number.isFinite(screen?.angle)?screen.angle:null;
+      const fallback=Number.isFinite(W.orientation)?W.orientation:null;
+      if(angle==null)return fallback||0;
+      if(view.android)return angle; // Android tablets can be landscape at 0°.
+      // The simulator's base display can be landscape even for a portrait
+      // phone. Prefer the reported physical orientation if the angle conflicts.
+      if(screen.type){
+        const portrait=screen.type.startsWith('portrait');
+        if((angle%180===0)!==portrait){
+          if(fallback!=null&&(fallback%180===0)===portrait)return fallback;
+          return portrait?(screen.type.endsWith('secondary')?180:0):
+            (screen.type.endsWith('secondary')?-90:90);
+        }
+      }
+      return angle;
+    }
+    function orientation(e){
+      if(!view.guiding||suspended||!view.orientation)return;
+      // Android Chrome emits relative and absolute readings concurrently.
+      // Relative alpha is not north-referenced and must not erase the compass.
+      if(view.android&&!Number.isFinite(e.webkitCompassHeading)&&e.absolute!==true)return;
+      const now=Date.now();
+      // The map's landscape toggle can rotate the app independently of the OS.
+      detector.orientation(e,now,displayAngle()+(M.screen?.rotation||0));
+      if(!view.track.p||view.track.paused||now-bearingAt<120)return;
+      const sample=detector.heading(now);
+      if(sample.confidence>=.5&&Number.isFinite(sample.heading)){
+        bearingAt=now;
+        const next=geo.magneticBearing(sample.heading),old=view.track.heading;
+        if(!Number.isFinite(old)||Math.abs(next-old)>3){
+          view.track.heading=next;refresh('heading');
+        }
+      }
+    }
+    function motion(e){
+      if(!view.guiding||suspended||view.motion!=='on')return;
+      const now=Date.now(),g=e.accelerationIncludingGravity;
+      if(!vector(e.acceleration)&&!(vector(g)&&(g.x||g.y||g.z)))return;
+      motionAt=now;
+      if(view.noMotionData){view.noMotionData=false;refresh('quality')}
+      const step=detector.motion(e,now);
+      if(step){
+        const t=view.track,paused=t.paused;
+        if(tracker.step(step)){
+          if(Number.isFinite(step.heading)&&step.confidence>=.52)bearingAt=step.at;
+          refresh('step');
+        }else if(paused!==t.paused)refresh('quality');
+      }
+    }
+    function vector(a){return a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&Number.isFinite(a.z)}
+    function listenMotion(){
+      if(!view.guiding||suspended||view.motion!=='on')return;
+      motionAt=Date.now();view.noMotionData=false;
+      if(!useSensor){W.addEventListener('devicemotion',motion,{passive:true});return}
+      // Optional Chromium fallback. Use a single source, never combine two
+      // accelerometers, and never switch to this after a permission denial.
+      if(sensor)return;
+      let device=null;
+      function failed(error){
+        if(sensor!==device)return;
+        sensor=null;
+        if(device){
+          device.onreading=device.onerror=null;
+          try{device.stop()}catch(_){}
+        }
+        view.motion=['SecurityError','NotAllowedError'].includes(error?.name)?'denied':'unavailable';
+        refresh('quality');
+      }
+      try{
+        device=new W.Accelerometer({frequency:60});
+        sensor=device;
+        device.onreading=()=>{if(sensor===device)motion({accelerationIncludingGravity:device})};
+        device.onerror=e=>failed(e.error);
+        device.start();
+      }catch(err){failed(err)}
+    }
+    function listenOrientation(){
+      if(!view.guiding||suspended||!view.orientation)return;
+      W.addEventListener('deviceorientation',orientation,{passive:true});
+      if(view.android)W.addEventListener('deviceorientationabsolute',orientation,{passive:true});
+    }
+    function request(ctor,available,absolute=false){
+      try{
+        if(typeof ctor?.requestPermission!=='function')return Promise.resolve(available);
+        const result=absolute?ctor.requestPermission(true):ctor.requestPermission();
+        return Promise.resolve(result).then(s=>s==='granted',()=>false);
+      }
+      catch(_){return Promise.resolve(false)}
+    }
+    function askMotion(){
+      // Start both requests in the same user gesture. A pending compass
+      // permission must not delay step detection or geolocation.
+      const id=session,epoch=++motionEpoch;
+      const current=()=>id===session&&epoch===motionEpoch&&view.guiding;
+      stopSensors();
+      useSensor=view.accelerometer&&(!motionEvents||(!useSensor&&view.noMotionData));
+      view.noMotionData=false;view.motion='asking';view.orientation=false;
+      const available=motionEvents||view.accelerometer;
+      request(read(W,'DeviceMotionEvent'),available).then(ok=>{
+        if(!current())return;
+        view.motion=ok?'on':available?'denied':'unsupported';
+        listenMotion();refresh('quality');
+      });
+      const orientationEvent=read(W,'DeviceOrientationEvent');
+      request(orientationEvent,!!orientationEvent||'ondeviceorientation' in W||
+        'ondeviceorientationabsolute' in W,view.android).then(ok=>{
+        if(!current())return;
+        view.orientation=ok;
+        listenOrientation();refresh('quality');
+      });
+    }
+    function heartbeat(){
+      if(!view.on||suspended)return;
+      const now=Date.now(),t=view.track;
+      const previous=[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData].join();
+      view.noMotionData=view.guiding&&view.motion==='on'&&now-motionAt>7500;
+      if(t.lastFix && now-t.lastFix.at>900000){keep(null);t.lastFix=null}
+      tracker.tick(now);
+      if(view.waiting&&now-requestedAt>11000){view.waiting=false;tracker.lose('timeout')}
+      if(view.hasSignal&&now-signalAt>8500)view.hasSignal=false;
+      if(t.heading!=null&&now-bearingAt>5500){t.heading=null;refresh('heading')}
+      if(sampleReady)sample();
+      // Plain location mode and watch-only providers retain the slower
+      // single-watch recovery path. Never interrupt an unanswered prompt.
+      else if(!geoDenied&&!view.geoMissing&&(failedAt?now-failedAt>5500:replyAt&&now-replyAt>25000))subscribe();
+      if(!view.on)return;
+      const stale=now-Math.max(t.measuredAt,requestedAt)>180000;
+      if(!view.guiding&&stale){stop();return}
+      if(previous!==[t.reason,t.paused,t.source,view.waiting,view.hasSignal,view.noMotionData].join())refresh('quality');
+    }
+    function begin(route){
+      if(!view.mobile||!secure||doc.hidden||(route?!view.canGuide:view.geoMissing))return false;
+      stop({quiet:true});
+      geoDenied=false;failedAt=signalAt=bearingAt=0;
+      requestedAt=Date.now();
+      detector=W.CPMotion.create();
+      tracker=W.CPTracker.create(M,K,geo);
+      if(!view.geoMissing)remembered();
+      tracker.useRoute(route,requestedAt);
+      Object.assign(view,{on:true,guiding:!!route,follow:true,denied:false,waiting:true,
+        motion:'off',orientation:false,hasSignal:false,noMotionData:false,arrival:false,track:tracker.state});
+      if(route)askMotion();
+      loop=setInterval(heartbeat,1500);
+      update('begin');
+      subscribe();
+      return true;
+    }
+    function retry(){
+      if(!view.on||suspended||doc.hidden)return;
+      if(view.guiding&&(view.motion==='denied'||view.motion==='unavailable'||view.noMotionData))askMotion();
+      requestedAt=Date.now();
+      geoDenied=view.denied=false;view.waiting=true;
+      subscribe();refresh('quality');
+    }
+    function confirmOrigin(origin){
+      if(!view.guiding||!tracker.manual(origin,Date.now()))return false;
+      view.follow=true;view.waiting=false;view.hasSignal=false;
+      detector.reset();refresh('route');return true;
+    }
+    function confirmDoor(index){
+      if(!view.guiding||!tracker.atDoor(index,Date.now()))return false;
+      view.follow=true;view.waiting=false;view.hasSignal=false;
+      detector.reset();refresh('route');return true;
+    }
+    function replan(route){
+      if(view.guiding && route){
+        tracker.useRoute(route,Date.now());refresh('route');
+      }
+    }
+    function arrive(){
+      if(view.guiding&&view.track.p&&!view.track.paused&&view.track.near){tracker.finish();refresh('arrive')}
+    }
+    function hide(){
+      if(!view.on||suspended)return;
+      suspended=true;hiddenAt=Date.now();release();
+      view.hasSignal=false;
+    }
+    function show(){
+      if(!view.on||!suspended||doc.hidden||choosing)return;
+      suspended=false;
+      if(Date.now()-hiddenAt>10000)tracker.pause('stale');
+      if(!geoDenied){view.waiting=true;requestedAt=Date.now()}
+      listenMotion();listenOrientation();loop=setInterval(heartbeat,1500);subscribe();refresh('resume');
+    }
+    // Reuse the existing point picker. Suspend sensors and retain permissions,
+    // including denials. A new landmark never changes future GPS coordinates.
+    function chooseLandmark(){
+      if(!view.guiding||suspended)return false;
+      choosing=true;hide();return true;
+    }
+    function resumeAt(route,origin){
+      if(!choosing)return false;
+      choosing=false;
+      let marked=false;
+      if(route){
+        const now=Date.now();
+        if(origin)tracker.pause('stale');
+        tracker.useRoute(route,now);
+        if(origin){
+          marked=tracker.manual(origin,now);
+          hiddenAt=now;view.follow=true;
+        }
+      }
+      show();refresh('route');return marked;
+    }
+    doc.addEventListener('visibilitychange',()=>doc.hidden?hide():show());
+    W.addEventListener('pagehide',hide);
+    W.addEventListener('pageshow',show);
+    return {view,selectSystem,begin,stop,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
+  }
+  W.CPLocation={create};
+})(window);

@@ -1,0 +1,63 @@
+#tools #locate{margin-top:9px;width:41px;height:41px;border-radius:13px}
+#tools #locate[aria-pressed=true]{color:#046ac3;background:#e7f4ff}
+#app.landscape.tight #locate:not([hidden])~#zoom{display:none}
+#app.phone.opened.locating:not(.clean) #tools{display:flex}
+#app.phone.opened.locating:not(.clean) #tools>:not(#locate){display:none}
+#app.phone.opened.locating #locate{margin-top:0}
+#app #tools .finding[aria-pressed=true]{display:flex}
+#app.landscape #tools #locate{width:39px;height:37px;margin-top:6px}
+#locateReadout{position:absolute;bottom:calc(var(--lift) + var(--bottom) + 22px);left:50%;transform:translateX(-50%);z-index:4;padding:9px 12px;border-radius:12px;color:#17506f;background:#fff;font-size:12px;line-height:1.5;max-width:65%;box-shadow:0 2px 12px #183c521a}
+#app.landscape #locateReadout{left:calc(50% + var(--offset)/2);max-width:40%;bottom:calc(var(--bottom) + 12px)}
+#app.clean #locateReadout,#app.opened #locateReadout,#app.locating #scale{display:none}
+#app .navBox{border-radius:12px;margin:6px 3px;padding:9px 11px;color:#144f67;background:#e9f4f7}
+#app .navBox.weak{background:#fff5dc;color:#784914}
+.navCaption{display:flex;align-items:center;font-size:13px;justify-content:space-between;gap:4px}
+#app .navBox .mini{background:#fff;color:inherit;padding:6px 9px;font-size:12px;min-height:33px;max-width:100%;overflow-wrap:anywhere}
+#navActions button{margin-top:7px}
+#navActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#navHint{font-size:12px;margin:4px 0 0;line-height:1.5}
+#navNext{margin:6px 5px;font-size:14px;font-weight:650;color:#155d80}
+#navState{color:#15675c;font-weight:650}
+#app .navigating .summary{padding:4px 6px}
+#app.phone #locateReadout{width:max-content;max-width:calc(100% - 132px);bottom:calc(var(--lift) + 12px)}
+#app.landscape #locateReadout{width:max-content;max-width:calc(100% - var(--offset) - 130px)}
+.navigating .stop.passed b{color:#60737e;font-weight:500}
+.navigating .stop.nextStop b{color:#145c95;font-weight:800}
+#app.phone #panel.planning.navigating.slim{max-height:min(54%,calc(100% - var(--top) - 138px))}
+#app .navigating .pair{margin-top:5px}
+#app .navConsent{font-size:12px;line-height:1.55;margin:6px 6px;color:#566c76}
+#app .navigating .btnrow button{min-width:0;white-space:nowrap}
+#app.largeText #page :is(#navQuality,#navHint,#navNext,.navConsent){font-size:15px}
+#app .mapCredit{font-size:12px;color:#516e7b}
+#app .mapCredit a{color:#17557d;text-underline-offset:3px}
+#app.landscape .navCaption,#app.landscape #navHint{font-size:12px}
+#app.landscape .navBox{padding:6px 9px;margin:4px 2px}
+#app .navArrived{margin:4px 5px 10px;background:#e8f6ef;border-radius:12px;color:#116345;padding:12px;font-size:14px;font-weight:700}
+.doorStop{display:flex;align-items:center;gap:4px}
+.doorStop .step{flex:1;min-width:0}
+.doorStop .mini{flex:none;padding:0 8px;color:#165d77;background:#edf4f6;min-height:35px}
+#app.phone .navigating .stop .step small{margin-left:4px}
+#app.phone .navigating .summary>small:first-child{margin-right:5px}
+#app.phone .navigating.gripOnly~#locateReadout{display:block}
+#app .navigating .navCaption .mini{flex-shrink:0}
+#app.phone .navigating .step b{overflow-wrap:anywhere}
+
+/* Keep map entry unobtrusive. Unknown platforms get a visible shortcut. */
+#app.phone #floatInfo.pickSystem{width:auto;padding:0 10px;gap:5px}
+#app.phone #floatInfo.pickSystem:after{content:"选择系统";font-size:12px;font-weight:650}
+#app.phone.unknownSystem #scale{left:calc(var(--left) + 116px)}
+.systemButton{min-height:32px;padding:0 8px;margin-left:7px;gap:4px;font-size:12px;font-weight:650;color:#245469;background:var(--soft);white-space:nowrap}
+.systemButton.unknown{color:#765012;background:#fff3d0}
+.systemButton .ico{width:13px;height:13px;transform:rotate(90deg)}
+.systemButton[aria-expanded=true] .ico{transform:rotate(-90deg)}
+.systemPicker{margin:6px 4px 9px;padding:10px;border-radius:12px;background:var(--soft)}
+.systemHeading{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.systemHeading span{font-size:12px;color:#405e6a}
+.systemChoices{display:flex;gap:5px;margin-top:8px}
+.systemChoices button{flex:1;min-height:37px;padding:0 5px;background:#fff;color:#294956;font-weight:650;font-size:13px}
+.systemChoices button[aria-pressed=true]{background:var(--sun);color:var(--ink)}
+.systemPicker p{font-size:12px;line-height:1.5;margin:7px 0 0;color:#4d6670}
+#app.largeText #page .systemPicker :is(b,p,button,span){font-size:15px}
+#app .planning .pagehead h2{flex-shrink:0;min-width:max-content}
+#app .planning #navState{min-width:0;text-align:right;overflow-wrap:anywhere}
+#app.landscape .systemPicker{padding:8px 9px;margin:5px 3px}

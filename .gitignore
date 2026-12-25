@@ -1,0 +1,21 @@
+.DS_Store
+output/
+outputs/
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.sqlite3*
+dist/
+test-results/
+
+# Local task notes, certificate material and environment settings
+prompt.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.log
+coverage/

@@ -1,0 +1,1069 @@
+// Simulated iOS and Android events and wall clock. No real device, GPS or network.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { Script, createContext } = require('node:vm');
+
+const read = name => readFileSync(require.resolve('../' + name + '.js'), 'utf8');
+const { M, K, origin, finish, far } = require('../examples/corridor.cjs');
+const start = Date.UTC(2025, 0, 1);
+const route = M.nav.route(origin, finish);
+const scripts = ['geo', 'motion', 'tracker', 'location', 'navigation-ui'].map(name => new Script(read(name), { filename: name + '.js' }));
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
+const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0 Mobile Safari/537.36';
+
+function events() {
+  const handlers = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!handlers.has(type)) handlers.set(type, new Set());
+      handlers.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { handlers.get(type)?.delete(fn) },
+    emit(type, event = {}) { for (const fn of handlers.get(type) || []) fn(event) },
+    count(type) { return handlers.get(type)?.size || 0 }
+  };
+}
+
+function phone(t, { secure = true, userAgent = iphone, online = true, permission = () => 'granted', setup } = {}) {
+  let now = start, next = 0;
+  const timers = new Map(), active = new Set(), watches = [], prompts = [], updates = [];
+  const cache = new Map(), writes = [], leaks = [];
+  function unexpected(...args) { leaks.push(args) }
+  const doc = { ...events(), hidden: false };
+  const sensor = name => ({ requestPermission() { prompts.push(name); return permission(name) } });
+  const win = {
+    ...events(), document: doc, isSecureContext: secure, screen: { orientation: { angle: 0 } },
+    DeviceMotionEvent: sensor('motion'), DeviceOrientationEvent: sensor('orientation'),
+    Date: { now: () => now },
+    setInterval(fn, ms) {
+      timers.set(++next, { fn, ms, at: now + ms });
+      return next;
+    },
+    clearInterval(id) { timers.delete(id) },
+    sessionStorage: {
+      getItem(key) { return cache.get(key) ?? null },
+      setItem(key, value) { writes.push(value); cache.set(key, value) },
+      removeItem(key) { cache.delete(key) }
+    },
+    fetch: unexpected, XMLHttpRequest: unexpected, WebSocket: unexpected,
+    indexedDB: { open: unexpected }, localStorage: { setItem: unexpected }, caches: { open: unexpected },
+    history: { pushState: unexpected, replaceState: unexpected },
+    navigator: {
+      userAgent, onLine: online, sendBeacon: unexpected,
+      serviceWorker: { controller: { postMessage: unexpected } },
+      geolocation: {
+        watchPosition(success, error, options) {
+          const id = watches.push({ success, error, options }) - 1; // Zero is a valid watch ID.
+          active.add(id);
+          return id;
+        },
+        clearWatch(id) { active.delete(id) }
+      }
+    }
+  };
+  win.window = win;
+  if(setup)setup(win);
+  const context = createContext(win);
+  for (const script of scripts) script.runInContext(context);
+  const loc = win.CPLocation.create(M, K, kind => updates.push(kind));
+  t.after(() => {
+    assert.deepEqual(leaks, [], '定位数据不能进入网络、地址栏或持久存储');
+    for (const raw of writes) {
+      const fix = JSON.parse(raw);
+      assert.deepEqual(Object.keys(fix).sort(), ['accuracy', 'at', 'p']);
+      assert.ok(fix.accuracy > 0 && fix.accuracy <= 15 && fix.p.length === 2);
+      assert.ok(K.zoneAt(...fix.p) > 0, '会话缓存只保留场馆内的平面坐标');
+    }
+  });
+
+  function advance(ms) {
+    const end = now + ms;
+    while (timers.size) {
+      const timer = [...timers.values()].sort((a, b) => a.at - b.at)[0];
+      if (timer.at > end) break;
+      now = timer.at;
+      timer.at += timer.ms;
+      timer.fn();
+    }
+    now = end;
+  }
+  function position(x, accuracy = 4, timestamp = now) {
+    const [latitude, longitude] = win.CPGeo.unproject(x, 0);
+    return { timestamp, coords: { latitude, longitude, accuracy } };
+  }
+  function walk() {
+    for (let i = 0; i < 200; i++) {
+      advance(20);
+      const z = 9.80665 + 1.5 * Math.sin(4 * Math.PI * i / 50);
+      win.emit('devicemotion', { accelerationIncludingGravity: { x: 0, y: 0, z } });
+    }
+  }
+  function resources(n, motion = n, orientation = n) {
+    assert.deepEqual([...active], n ? [watches.length - 1] : [], 'watchPosition');
+    assert.equal(timers.size, n, 'heartbeat');
+    assert.equal(win.count('devicemotion'), motion, 'devicemotion');
+    assert.equal(win.count('deviceorientation'), orientation, 'deviceorientation');
+    assert.equal(win.count('deviceorientationabsolute'),loc.view.android?orientation:0,'deviceorientationabsolute');
+  }
+  return {
+    win, loc, view: loc.view, prompts, updates, watches, active, cache, writes, resources,
+    now: () => now, advance, walk, position,
+    fix(...args) { watches.at(-1).success(position(...args)) },
+    fail(code) { watches.at(-1).error({ code }) },
+    hide(hidden) { doc.hidden = hidden; doc.emit('visibilitychange') }
+  };
+}
+
+test('导航限安全的手机环境，载入和单独定位都不会申请运动权限', t => {
+  for (const options of [{secure:false},{secure:false,userAgent:android},{ userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1' }]) {
+    const p = phone(t, options);
+    assert.equal(p.loc.begin(route), false);
+    p.resources(0);
+    assert.deepEqual(p.prompts, []);
+  }
+  const p = phone(t);
+  p.resources(0);
+  assert.equal(p.watches.length, 0);
+  assert.equal(p.loc.begin(), true);
+  p.resources(1, 0, 0);
+  const { enableHighAccuracy, maximumAge, timeout } = p.watches[0].options;
+  assert.ok(enableHighAccuracy && maximumAge === 0 && timeout > 0 && Number.isFinite(timeout));
+  p.fail(1);
+  p.advance(90000);
+  p.resources(0);
+  assert.ok(!p.view.on && p.view.denied);
+  assert.equal(p.watches.length, 1);
+  assert.deepEqual(p.prompts, []);
+});
+
+test('页面隐藏时不启动定位或弹出传感器请求，拒绝后也不会在后台重试', async t => {
+  const p = phone(t, { permission: () => 'denied' });
+  p.hide(true);
+  p.loc.begin(route);
+  p.resources(0);
+  assert.equal(p.prompts.length, 0);
+  p.hide(false);
+  p.loc.begin(route);
+  await flush();
+  p.fail(1);
+  p.hide(true);
+  p.loc.retry();
+  p.hide(false);
+  p.advance(60000);
+  assert.equal(p.prompts.length, 2);
+  assert.equal(p.watches.length, 1);
+});
+
+test('授权在用户操作时同步申请，停止后迟到的授权、定位成功及拒绝回调都失效', async t => {
+  let grant;
+  const pending = new Promise(resolve => { grant = resolve });
+  const p = phone(t, { permission: () => pending });
+  p.loc.begin(route);
+  assert.deepEqual(p.prompts.sort(), ['motion', 'orientation']);
+  p.loc.stop({ forget: true });
+  const n = p.updates.length;
+  grant('granted');
+  await flush();
+  p.fix(6);
+  p.fail(1);
+  p.loc.retry();
+  p.win.emit('pageshow');
+  p.advance(60000);
+  p.resources(0);
+  assert.equal(p.updates.length, n);
+  assert.equal(p.writes.length, 0);
+  assert.equal(p.watches.length, 1);
+  assert.equal(p.prompts.length, 2);
+  assert.equal(p.view.track, null);
+});
+
+test('停止后重新导航，旧授权和旧定位回调不能影响新会话', async t => {
+  let grant, first = true;
+  const pending = new Promise(resolve => { grant = resolve });
+  const p = phone(t, { permission: () => first ? pending : 'denied' });
+  p.loc.begin(route);
+  first = false;
+  p.loc.begin(route);
+  grant('granted');
+  await flush();
+  p.resources(1, 0, 0);
+  p.fix(12);
+  p.watches[0].error({ code: 1 });
+  p.watches[0].success(p.position(24));
+  assert.equal(p.view.motion, 'denied');
+  assert.ok(p.view.hasSignal && !p.view.denied);
+  assert.equal(p.writes.length, 1);
+  p.loc.stop({ forget: true });
+  p.resources(0);
+  assert.equal(p.cache.size, 0);
+});
+
+test('缓存恢复及手动确认后都拒绝更早采集、但刚刚回调的读数', t => {
+  const p = phone(t);
+  p.loc.begin();
+  p.fix(10);
+  p.loc.stop();
+  p.advance(2000);
+  p.loc.begin(route);
+  assert.equal(p.view.track.source, 'last');
+  p.fix(26, 4, start - 3000);
+  assert.equal(p.view.track.lastFix.at, start);
+  assert.equal(p.writes.length, 1);
+  assert.ok(p.loc.confirmOrigin(origin));
+  p.fix(20, 4, start + 500);
+  assert.equal(p.view.track.source, 'manual');
+  assert.equal(p.view.track.progress, 0);
+  assert.equal(p.writes.length, 1);
+});
+
+test('屏幕旋转校正罗盘，后续无方向的定位回调不应让过期方向一直有效', async t => {
+  const p = phone(t);
+  p.loc.begin(route);
+  await flush();
+  p.fix(0);
+  const compass = { webkitCompassHeading: 30, webkitCompassAccuracy: 4 };
+  for (const angle of [0, 90, -90]) {
+    p.advance(300);
+    if (angle === -90) {
+      delete p.win.screen.orientation;
+      p.win.orientation = angle;
+    } else p.win.screen.orientation.angle = angle;
+    p.win.emit('deviceorientation', compass);
+    const expected = p.win.CPGeo.magneticBearing((30 + angle + 360) % 360);
+    assert.ok(Math.abs(p.view.track.heading - expected) < 1e-6);
+  }
+  for (let i = 0; i < 8; i++) {
+    p.advance(1000);
+    p.fix(0);
+  }
+  assert.equal(p.view.track.heading, null);
+});
+
+test('页面挂起时撤销全部监测，回前台只恢复一次并等候新锚点', async t => {
+  const p = phone(t);
+  p.loc.begin(route);
+  p.fix(2);
+  p.hide(true);
+  p.win.emit('pagehide');
+  await flush(); // Motion permission arrives in the background.
+  p.resources(0);
+  const n = p.updates.length;
+  p.advance(30000);
+  p.fix(16);
+  p.fail(1);
+  p.walk();
+  p.win.emit('pageshow'); // Still hidden.
+  p.resources(0);
+  assert.equal(p.updates.length, n);
+  assert.equal(p.writes.length, 1);
+  p.hide(false);
+  p.win.emit('pageshow');
+  p.resources(1);
+  assert.equal(p.watches.length, 2);
+  assert.equal(p.prompts.length, 2);
+  assert.ok(p.view.track.paused && !p.view.hasSignal);
+  p.walk();
+  assert.notEqual(p.view.track.source, 'steps');
+  p.fix(20);
+  assert.ok(!p.view.track.paused && p.view.hasSignal);
+  p.win.emit('pagehide');
+  p.loc.stop();
+  p.win.emit('pageshow');
+  p.resources(0);
+});
+
+test('定位超时和暂时不可用会重试，旧回调失效，长时间静默后只留一个监听', t => {
+  const p = phone(t);
+  p.loc.begin();
+  p.advance(14000);
+  assert.equal(p.view.waiting, false);
+  assert.equal(p.view.track.reason, 'timeout');
+  for (const [code, reason] of [[3, 'timeout'], [2, 'unavailable']]) {
+    const old = p.watches.at(-1);
+    p.fail(code);
+    assert.equal(p.view.track.reason, reason);
+    p.advance(8000);
+    assert.notEqual(p.watches.at(-1), old);
+    old.error({ code: 1 });
+    old.success(p.position(5));
+    p.resources(1, 0, 0);
+    assert.ok(!p.view.denied && !p.view.track.p);
+  }
+  p.fix(8);
+  const count = p.watches.length;
+  p.advance(30000);
+  assert.equal(p.watches.length, count + 1);
+  p.resources(1, 0, 0);
+  assert.ok(p.view.track.lost && !p.view.hasSignal);
+  p.advance(180000);
+  p.resources(0);
+});
+
+test('定位被拒绝后不再请求，掉线时确认起点才能推步，主动重试可重新校正', async t => {
+  const p = phone(t, { online: false });
+  p.loc.begin(route);
+  await flush();
+  p.fix(0);
+  p.fail(1);
+  assert.equal(p.cache.size, 0);
+  p.hide(true);
+  p.hide(false);
+  p.advance(60000);
+  p.walk();
+  assert.ok(p.view.guiding && p.view.denied && !p.view.track.p);
+  assert.equal(p.active.size, 0);
+  assert.equal(p.watches.length, 1);
+  assert.equal(p.loc.confirmOrigin({ at: [1200, 0] }), false);
+  assert.ok(p.loc.confirmOrigin(origin));
+  p.walk();
+  assert.equal(p.view.track.source, 'steps');
+  assert.ok(p.view.track.progress > 1 && p.view.track.progress < 8);
+  assert.equal(p.writes.length, 1);
+  p.loc.retry();
+  p.resources(1);
+  assert.equal(p.prompts.length, 2);
+  p.fix(12);
+  assert.ok(!p.view.denied && p.view.hasSignal);
+  assert.equal(p.view.track.source, 'gps');
+  assert.ok(Math.abs(p.view.track.progress - 12) < .01);
+});
+
+test('缺少定位接口或同步抛出 SecurityError 时保留手动起点，运动权限异常不阻塞路线', async t => {
+  for (const securityError of [true, false]) {
+    const p = phone(t, { permission(name) {
+      if (name === 'motion') throw Error('blocked');
+      return Promise.reject(Error('blocked'));
+    } });
+    if (securityError) p.win.navigator.geolocation.watchPosition = () => { throw new DOMException('blocked', 'SecurityError') };
+    else delete p.win.navigator.geolocation;
+    p.loc.begin(route);
+    await flush();
+    assert.equal(p.view.denied, securityError);
+    assert.equal(p.view.motion, 'denied');
+    assert.ok(p.loc.confirmOrigin(origin));
+    p.walk();
+    assert.equal(p.view.track.source, 'manual');
+    assert.equal(p.view.track.progress, 0);
+    assert.equal(p.writes.length, 0);
+    p.loc.stop();
+    p.resources(0);
+  }
+});
+
+test('运动被拒不影响定位刷新，不重复弹窗，明确重试获准后才计步', async t => {
+  let grant = false;
+  const p = phone(t, { permission: () => grant ? 'granted' : 'denied' });
+  p.loc.begin(route);
+  await flush();
+  p.resources(1, 0, 0);
+  p.fix(1);
+  p.advance(3500);
+  p.fix(6);
+  p.walk();
+  assert.equal(p.view.track.source, 'gps');
+  assert.ok(Math.abs(p.view.track.progress - 6) < .01);
+  p.fail(3);
+  p.advance(9000);
+  assert.equal(p.prompts.length, 2);
+  grant = true;
+  p.loc.retry();
+  await flush();
+  p.resources(1);
+  p.walk();
+  assert.equal(p.view.track.source, 'steps');
+  assert.equal(p.writes.length, 2);
+});
+
+test('无信号时可确认当前路线的展馆门，校准后拒绝旧读数且不写入定位缓存', t => {
+  const p = phone(t, { online: false });
+  const inside = M.nav.route(origin, far);
+  const door = inside.stops.findIndex(stop => stop.kind === 'door');
+  assert.ok(door > 0);
+  p.loc.begin(route);
+  p.fail(2);
+  p.loc.replan(inside);
+  assert.equal(p.loc.confirmDoor(0), false);
+  assert.equal(p.loc.confirmDoor(-1), false);
+  assert.equal(p.loc.confirmDoor(door), true);
+  p.fix(0, 4, start - 100);
+  assert.equal(p.view.track.source, 'manual');
+  assert.ok(Math.abs(p.view.track.progress - inside.stops[door].d) <= 1);
+  assert.equal(p.writes.length, 0);
+  p.loc.stop();
+  assert.equal(p.loc.confirmDoor(door), false);
+});
+
+test('过期、未来、异常值、孤立跳点、弱信号和馆外位置不替换可靠位置', t => {
+  const p = phone(t);
+  p.loc.begin();
+  p.fix(800);
+  p.advance(1000);
+  p.fix(16, 5, start - 60000);
+  assert.equal(p.writes.length, 0);
+  p.fix(6);
+  const known = p.view.track.lastFix;
+  assert.ok(known);
+  p.advance(1000);
+  p.fix(16, 5, p.now() + 60000);
+  p.fix(16, 5, start);
+  p.fix(16, 0);
+  p.fix(16, NaN);
+  p.watches.at(-1).success({ timestamp: p.now(), coords: { latitude: 135, longitude: 200, accuracy: 4 } });
+  p.fix(230);
+  p.advance(1000);
+  p.fix(12, 150);
+  p.advance(1000);
+  p.fix(-800);
+  assert.equal(p.view.track.lastFix, known);
+  assert.equal(p.writes.length, 1);
+  assert.equal(p.cache.size, 1);
+  const fix = JSON.parse(p.writes[0]);
+  assert.ok(Math.abs(fix.p[0] - 6) < .01 && Math.abs(fix.p[1]) < .01);
+  p.advance(1000);
+  p.fix(11);
+  assert.equal(p.writes.length, 2);
+  assert.equal(p.cache.size, 1);
+  assert.equal(p.view.track.lastFix.at, p.now());
+});
+
+test('会话记录只在有效期内恢复，旧点不参与计步推算，过期清除', async t => {
+  const p = phone(t);
+  p.loc.begin();
+  p.fix(5);
+  p.loc.stop();
+  p.advance(60000);
+  p.loc.begin(route);
+  await flush();
+  p.walk();
+  assert.ok(p.view.track.paused && p.view.track.source === 'last');
+  p.advance(900000);
+  assert.equal(p.cache.size, 0);
+  assert.equal(p.view.track.lastFix, null);
+  p.fix(10);
+  p.loc.stop();
+  p.advance(901000);
+  p.loc.begin();
+  assert.equal(p.cache.size, 0);
+  assert.equal(p.view.track.p, null);
+});
+
+test('会话存储被封锁、写入失败或缓存损坏时仍能在内存定位及停止', t => {
+  function blocked() { throw Error('storage blocked') }
+  for (const scenario of ['blocked', 'quota', 'malformed', 'outside']) {
+    const p = phone(t);
+    if (scenario === 'blocked') Object.defineProperty(p.win, 'sessionStorage', { get: blocked });
+    if (scenario === 'quota') p.win.sessionStorage.setItem = blocked;
+    if (scenario === 'malformed') p.win.sessionStorage.getItem = () => '{';
+    if (scenario === 'outside') p.win.sessionStorage.getItem = () =>
+      JSON.stringify({ at: start - 500, accuracy: 4, p: [950, 900] });
+    p.loc.begin();
+    assert.equal(p.view.track.p, null);
+    p.fix(10);
+    assert.equal(p.view.track.source, 'gps');
+    if (scenario === 'blocked' || scenario === 'quota') assert.equal(p.writes.length, 0);
+    p.loc.stop({ forget: true });
+    p.resources(0);
+    assert.equal(p.cache.size, 0);
+  }
+});
+
+test('自动到达和明确确认到达都只结束一次，之后不处理旧回调、计步或再申请权限', async t => {
+  for (const auto of [true, false]) {
+    const p = phone(t);
+    p.loc.begin(route);
+    await flush();
+    p.loc.arrive();
+    assert.ok(p.view.guiding);
+    p.fix(route.to.at[0]);
+    assert.ok(p.view.track.near && p.view.guiding);
+    p.advance(2000);
+    if (auto) p.fix(route.to.at[0]);
+    else p.loc.arrive();
+    p.resources(0);
+    assert.ok(p.view.arrival && !p.view.on && !p.view.guiding);
+    assert.equal(p.updates.filter(kind => kind === 'arrive').length, 1);
+    const n = p.updates.length;
+    p.walk();
+    p.fix(1);
+    p.fail(1);
+    p.loc.retry();
+    p.loc.arrive();
+    p.hide(true);
+    p.hide(false);
+    p.advance(60000);
+    assert.equal(p.updates.length, n);
+    assert.equal(p.prompts.length, 2);
+    assert.equal(p.watches.length, 1);
+    p.resources(0);
+  }
+});
+
+test('部分运动权限获批后重试，若方向权限被撤销须注销之前的罗盘监听', async t => {
+  let allowHeading = true;
+  const p = phone(t, { permission: name => name === 'orientation' && allowHeading ? 'granted' : 'denied' });
+  p.loc.begin(route);
+  await flush();
+  p.resources(1, 0, 1);
+  p.fix(8);
+  allowHeading = false;
+  p.loc.retry();
+  await flush();
+  p.resources(1, 0, 0);
+  p.win.emit('deviceorientation', { webkitCompassHeading: 10, webkitCompassAccuracy: 5 });
+  assert.equal(p.view.track.heading, null);
+});
+
+test('在终点附近收到权限拒绝、馆外报告或长时间挂起后，旧点不能确认到达', t => {
+  for (const reason of ['denied', 'outside', 'stale']) {
+    const p = phone(t);
+    p.loc.begin(route);
+    p.fix(route.to.at[0]);
+    assert.ok(p.view.track.near);
+    p.advance(2000);
+    if (reason === 'denied') p.fail(1);
+    if (reason === 'outside') p.fix(800);
+    if (reason === 'stale') {
+      p.hide(true);
+      p.advance(60000);
+      p.hide(false);
+    }
+    assert.equal(p.view.track.near, false, reason);
+    p.loc.arrive();
+    assert.ok(p.view.guiding && !p.view.arrival);
+    assert.ok(p.loc.confirmOrigin(origin));
+  }
+});
+
+test('WebKit 提供微秒级定位时间时先校正单位，保留毫秒级先后顺序',t=>{
+  const p=phone(t);
+  p.loc.begin(route);
+  p.fix(3,4,p.now()*1000);
+  assert.ok(Math.abs(p.view.track.progress-3)<.01);
+  p.advance(2000);
+  p.fix(8,4,p.now());
+  assert.ok(Math.abs(p.view.track.progress-8)<.01);
+  p.fix(14,4,(p.now()-1000)*1000);
+  p.fix(14,4,(p.now()+1900)*1000);
+  assert.ok(Math.abs(p.view.track.progress-8)<.01);
+});
+
+test('手机竖屏时忽略基础显示器的横屏角度，横屏时按手机旋转纠正',async t=>{
+  const p=phone(t);
+  p.loc.begin(route);await flush();p.fix(0);
+  for(const [type,angle,actual] of [['portrait-primary',90,0],['landscape-primary',0,90],['landscape-secondary',180,-90]]){
+    p.advance(300);
+    p.win.screen.orientation={type,angle};p.win.orientation=actual;
+    p.win.emit('deviceorientation',{webkitCompassHeading:75,webkitCompassAccuracy:6});
+    const expected=p.win.CPGeo.magneticBearing((75+actual+360)%360);
+    assert.ok(Math.abs(expected-p.view.track.heading)<1e-5);
+  }
+});
+
+function captureSamples(p){
+  const requests=[];
+  p.win.navigator.geolocation.getCurrentPosition=(ok,fail,options)=>requests.push({ok,fail,options});
+  return requests;
+}
+
+test('只在前台导航补取定位，已知获权但尚无读数时也尝试，等待授权期间不重复请求',async t=>{
+  for(const state of ['granted','prompt','unsupported']){
+    const p=phone(t),requests=captureSamples(p);
+    p.win.navigator.permissions={async query({name}){
+      if(state==='unsupported')throw Error('unknown permission');
+      return {state:name==='geolocation'?state:'prompt'};
+    }};
+    p.loc.begin();p.fix(0);p.advance(9000);p.win.emit('online');
+    assert.equal(requests.length,0);
+    p.loc.stop({forget:true});p.loc.begin(route);await flush();
+    p.advance(3000);
+    assert.equal(requests.length,state==='granted'?1:0);
+    p.advance(30000);p.win.emit('online');
+    assert.equal(requests.length,state==='granted'?1:0);
+    assert.equal(p.watches.length,2);
+    assert.equal(p.view.track.p,null);
+    if(state==='granted')requests[0].fail({code:3});
+    p.fail(2);p.win.emit('online');
+    assert.equal(requests.length,state==='granted'?2:1);
+    requests.at(-1).fail({code:1});
+    p.win.emit('online');p.advance(30000);
+    assert(p.view.denied);assert.equal(p.active.size,0);
+    assert.equal(requests.length,state==='granted'?2:1);
+    assert.equal(p.prompts.length,2);
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('离线时定位保持监听，连续新读数免补取，静默约三秒后一次只取一个新位置',async t=>{
+  const p=phone(t,{online:false}),requests=captureSamples(p);
+  p.loc.begin(route);await flush();p.fix(0);
+  for(let i=1;i<=5;i++){p.advance(1500);p.fix(i)}
+  p.advance(2999);assert.equal(requests.length,0);
+  p.advance(1);assert.equal(requests.length,1);
+  const {enableHighAccuracy,maximumAge,timeout}=requests[0].options;
+  assert(enableHighAccuracy&&maximumAge===0&&timeout>0&&timeout<=3000);
+  p.advance(3000);p.win.emit('online');
+  assert.equal(requests.length,1);
+  p.fix(9);requests[0].fail({code:3});
+  assert(p.view.hasSignal&&!p.view.track.lost);
+  p.advance(3000);assert.equal(requests.length,2);
+  requests[1].ok(p.position(15,4,p.now()*1000));
+  assert(Math.abs(p.view.track.progress-15)<.01);
+  p.advance(3000);requests[2].ok(p.position(20,4,p.now()-3000));
+  assert(Math.abs(p.view.track.progress-15)<.01,'重复采样不能推进位置');
+  p.advance(3000);assert.equal(requests.length,4);
+  requests[3].fail({code:3});
+  assert.equal(p.view.hasSignal,false);
+  p.win.navigator.onLine=true;p.win.emit('online');
+  assert.equal(requests.length,5);
+  requests[4].ok(p.position(18));
+  assert(Math.abs(p.view.track.progress-18)<.01);
+  assert.equal(p.watches.length,1);assert.equal(p.prompts.length,2);p.resources(1);
+  p.loc.stop();p.resources(0);
+});
+
+test('迟到的定位按采集时间过期，重复弱读数不延后下一次补取',async t=>{
+  const p=phone(t),requests=captureSamples(p);
+  p.loc.begin(route);await flush();p.fix(1,4,start-8000);
+  p.advance(1500);
+  assert.equal(p.view.hasSignal,false);
+  assert.equal(p.view.track.source,'last');
+  p.fix(100,80);p.advance(1500);
+  assert.equal(requests.length,1);
+  requests[0].ok(p.position(50,80));p.advance(1000);p.fix(60,80);p.advance(2000);
+  assert.equal(requests.length,2);assert(Math.abs(p.view.track.progress-1)<.01);
+  requests[1].ok(p.position(7));p.win.emit('online');
+  assert.equal(requests.length,2);assert(Math.abs(p.view.track.progress-7)<.01);
+  p.loc.stop();p.resources(0);
+});
+
+test('补取期间切换系统保留进度，挂起、重新校准、拒绝和重试后旧回调均失效',async t=>{
+  const p=phone(t,{setup(win){win.localStorage=preferences()}}),requests=captureSamples(p);
+  p.loc.begin(route);await flush();p.fix(5);p.advance(3000);
+  p.loc.selectSystem('android');p.resources(1);
+  requests[0].ok(p.position(9));assert(Math.abs(p.view.track.progress-9)<.01);
+  p.advance(3000);p.hide(true);p.win.emit('online');p.advance(9000);
+  p.resources(0);assert.equal(requests.length,2);
+  p.hide(false);p.fix(12);p.advance(3000);
+  requests[1].fail({code:1});assert(!p.view.denied);
+  assert(p.loc.chooseLandmark());p.win.emit('online');p.advance(3000);
+  assert.equal(requests.length,3);p.resources(0);
+  assert(p.loc.resumeAt(route,origin));p.advance(500);
+  requests[2].ok(p.position(25));
+  assert.equal(p.view.track.progress,0);assert.equal(p.view.track.source,'manual');
+  p.fail(2);p.win.emit('online');p.fail(1);
+  p.loc.retry();p.advance(1000);p.fix(6);p.advance(3000);
+  requests[3].ok(p.position(25));assert(Math.abs(p.view.track.progress-6)<.01);
+  requests[4].fail({name:'SecurityError'});
+  assert(p.view.denied);assert.equal(p.cache.size,0);assert.equal(p.view.track.p,null);
+  p.advance(30000);p.win.emit('online');assert.equal(requests.length,5);
+  p.loc.stop();p.resources(0);assert.equal(p.win.count('online'),0);
+});
+
+test('无实测步数不假报步行估算，有步数时卡片与收起摘要都说明依据，可靠位置恢复后移除',async t=>{
+  const p=phone(t),requests=captureSamples(p),ui=p.win.CPNavUI;
+  const summary=()=>ui.summary(p.view),hint=()=>ui.currentText({loc:p.view});
+  p.loc.begin(route);await flush();p.fail(2);
+  p.walk();assert.equal(p.view.track.p,null);assert.doesNotMatch(summary(),/步行估算/);
+  p.loc.confirmOrigin(origin);p.advance(3000);
+  assert.equal(p.view.track.progress,0);assert.doesNotMatch(summary(),/步行估算/);
+  p.walk();assert.match(summary(),/步行估算.*手机步数/);assert.match(hint(),/按步数沿蓝线估算/);
+  const distance=p.view.track.progress;p.advance(10000);
+  assert.equal(p.view.track.progress,distance);
+  assert.match(hint(),/计步已中断/);assert.match(summary(),/步行估算/);
+  requests[0].ok(p.position(14));
+  assert.match(summary(),/系统定位/);assert.doesNotMatch(hint(),/暂无可靠定位|按步数.*估算/);
+  assert(Math.abs(p.view.track.progress-14)<.01);
+  p.loc.stop();p.resources(0);
+});
+
+test('目的地附近静止时只补取新鲜定位，结束后迟到的定位无效',async t=>{
+  for(const stopped of [false,true]){
+    const p=phone(t);
+    const pending=captureSamples(p);
+    p.loc.begin(route);await flush();p.fix(route.to.at[0]);
+    p.advance(3600);
+    assert.equal(pending.length,1);
+    assert.equal(pending[0].options.maximumAge,0);
+    if(stopped)p.loc.stop();
+    pending[0].ok(p.position(route.to.at[0]));
+    assert.equal(p.view.arrival,!stopped);
+    assert.equal(p.view.on,false);
+    p.resources(0);
+  }
+});
+
+test('允许运动访问但没有传感器回调时可告知用户，数据恢复后撤销提醒',async t=>{
+  const p=phone(t);
+  p.loc.begin(route);await flush();
+  p.advance(10000);
+  assert.equal(p.view.noMotionData,true);
+  p.win.emit('devicemotion',{accelerationIncludingGravity:{x:0,y:0,z:9.807}});
+  assert.equal(p.view.noMotionData,false);
+  p.loc.stop();p.resources(0);
+});
+
+test('按地标重新校准时暂停采集，返回原卡不重复请求运动权限，保留定位拒绝状态',async t=>{
+  const p=phone(t);
+  p.loc.begin(route);await flush();
+  p.fix(10);
+  assert.ok(p.loc.chooseLandmark());p.resources(0);
+  p.hide(true);p.hide(false);p.resources(0);
+  assert.equal(p.loc.resumeAt(null,null),false);p.resources(1);
+  assert.equal(p.prompts.length,2);
+  p.fail(1);
+  const r=M.nav.route(far,origin);
+  p.loc.chooseLandmark();
+  assert.ok(p.loc.resumeAt(r,r.from));assert.equal(p.active.size,0);assert.equal(p.win.count('devicemotion'),1);
+  assert.ok(p.view.denied);assert.equal(p.view.track.source,'manual');
+  assert.equal(p.view.track.route.to.id,origin.id);
+  assert.equal(p.prompts.length,2);
+  p.loc.stop();p.resources(0);
+});
+
+function directEvents(win) {
+  win.DeviceMotionEvent = function DeviceMotionEvent() {};
+  win.DeviceOrientationEvent = function DeviceOrientationEvent() {};
+}
+
+test('Android Chrome、Firefox、厂商与应用内浏览器在 HTTPS 主动开始后才订阅', async t=>{
+  for(const userAgent of [android,'Mozilla/5.0 (Android 15; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0',
+      android+' SamsungBrowser/28.0',android+' MicroMessenger/8.0','Mozilla/5.0 (Linux; Adr 13; zh-CN)',
+      'Mozilla/5.0 (Linux) Reduced']){
+    const p=phone(t,{userAgent,setup(win){
+      directEvents(win);
+      if(userAgent.endsWith('Reduced'))win.navigator.userAgentData={platform:'Android',mobile:true};
+    }});
+    assert.equal(p.view.android,true);assert.equal(p.view.canGuide,true);
+    p.resources(0);
+    assert.ok(p.loc.begin());p.resources(1,0,0);
+    p.fix(0);p.loc.stop({forget:true});
+    assert.ok(p.loc.begin(route));await flush();
+    p.resources(1);assert.deepEqual(p.prompts,[]);
+    p.fix(0);p.fail(2);p.walk();
+    assert(p.view.track.progress>1&&p.view.track.uncertain);
+    p.hide(true);p.resources(0);p.hide(false);p.resources(1);
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('Android 绝对方向与相对事件交错，横屏原生设备以实际角度为准',async t=>{
+  const p=phone(t,{userAgent:android,setup:directEvents});
+  p.loc.begin(route);await flush();p.fix(0);
+  for(const [type,angle] of [['landscape-primary',0],['portrait-primary',90],['landscape-secondary',270]]){
+    p.win.screen.orientation={type,angle};
+    for(let n=0;n<12;n++){
+      p.advance(100);
+      p.win.emit('deviceorientationabsolute',{absolute:true,alpha:300,beta:0,gamma:0});
+      p.win.emit('deviceorientation',{absolute:false,alpha:123,beta:10,gamma:0});
+    }
+    const expected=p.win.CPGeo.magneticBearing(60+angle);
+    assert(Math.abs(p.view.track.heading-expected)<.001);
+  }
+  for(let n=0;n<80;n++){
+    p.advance(100);
+    p.win.emit('deviceorientation',{absolute:false,alpha:240,beta:0,gamma:0});
+  }
+  assert.equal(p.view.track.heading,null);
+  p.loc.stop();p.resources(0);
+});
+
+test('Android 有权限方法时同步请求绝对方向，方向弹窗挂起不阻塞定位和计步',async t=>{
+  let grant;
+  const args=[];
+  const p=phone(t,{userAgent:android,setup(win){
+    win.DeviceOrientationEvent.requestPermission=absolute=>{
+      args.push(absolute);
+      return new Promise(resolve=>{grant=resolve});
+    };
+  }});
+  p.loc.begin(route);
+  assert.deepEqual(args,[true]);assert.deepEqual(p.prompts,['motion']);
+  await flush();p.resources(1,1,0);p.fix(0);p.fail(3);p.walk();
+  assert(p.view.track.progress>1);
+  p.loc.stop();grant('granted');await flush();p.resources(0);
+});
+
+test('Android 待系统授权时不自动撤销重订，先收到回调后再处理长时间无响应',async t=>{
+  const p=phone(t,{userAgent:android,setup:directEvents});
+  p.loc.begin(route);await flush();
+  p.advance(75000);assert.equal(p.watches.length,1);p.resources(1);
+  p.fix(0);p.advance(30000);
+  assert.equal(p.watches.length,2);p.resources(1);
+  p.fail(1);p.advance(85000);assert.equal(p.watches.length,2);
+  p.loc.stop();p.resources(0);
+});
+
+test('Firefox 低频线性加速度仍可计步，空壳与全零重力不能虚报有效运动数据',async t=>{
+  const p=phone(t,{userAgent:android,setup:directEvents});
+  p.loc.begin(route);await flush();p.loc.confirmOrigin(origin);
+  const blank={x:null,y:null,z:null};
+  for(let i=0;i<100;i++){
+    p.advance(100);
+    p.win.emit('devicemotion',{accelerationIncludingGravity:i%2?blank:{x:0,y:0,z:0},acceleration:blank});
+  }
+  assert.equal(p.view.noMotionData,true);assert.equal(p.view.track.progress,0);
+  for(let i=0;i<55;i++){
+    p.advance(i%3===0?120:100);
+    const value=1.6*Math.sin(4*Math.PI*(p.now()-start)/1000);
+    p.win.emit('devicemotion',{accelerationIncludingGravity:blank,acceleration:{x:0,y:0,z:value}});
+  }
+  assert.equal(p.view.noMotionData,false);assert(p.view.track.progress>3);
+  p.loc.stop();p.resources(0);
+});
+
+test('Android 当前页缺少部分或全部接口时按可用能力降级',async t=>{
+  for(const missing of ['gps','motion','both']){
+    const p=phone(t,{userAgent:android,setup(win){
+      directEvents(win);
+      if(missing!=='gps')delete win.DeviceMotionEvent;
+      if(missing!=='motion')delete win.navigator.geolocation;
+    }});
+    if(missing==='both'){
+      assert.equal(p.view.canGuide,false);
+      assert.equal(p.loc.begin(route),false);p.resources(0);
+      continue;
+    }
+    assert.equal(p.loc.begin(route),true);await flush();
+    if(missing==='gps'){
+      assert.equal(p.view.geoMissing,true);
+      p.advance(65000);assert.equal(p.watches.length,0);
+      p.loc.confirmOrigin(origin);p.walk();assert(p.view.track.progress>1);
+    }else{
+      p.resources(1,0,1);p.fix(4);assert(p.view.hasSignal);
+      assert.equal(p.view.motion,'unsupported');
+    }
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('Chrome 无有效运动数据时，用户重试才切换加速度计，后台停止且恢复不重复计步',async t=>{
+  const devices=[];
+  const p=phone(t,{userAgent:android,setup(win){
+    directEvents(win);
+    win.Accelerometer=class {
+      constructor(options){assert.equal(options.frequency,60);devices.push(this)}
+      start(){this.running=true}
+      stop(){this.running=false}
+    };
+  }});
+  p.loc.begin(route);await flush();
+  p.advance(12000);assert(p.view.noMotionData);assert.equal(devices.length,0);
+  p.loc.retry();await flush();
+  p.loc.confirmOrigin(origin);
+  const first=devices[0];assert(first.running);p.resources(1,0,1);
+  for(let i=0;i<190;i++){
+    p.advance(20);
+    Object.assign(first,{x:0,y:0,z:9.807+1.6*Math.sin(4*Math.PI*i/50)});
+    first.onreading();
+  }
+  assert(p.view.track.progress>1);
+  const late=first.onreading;
+  p.hide(true);assert(!first.running);p.resources(0);p.hide(false);
+  assert.equal(devices.length,2);assert(devices[1].running);p.resources(1,0,1);
+  const before=p.view.track.progress;late();assert.equal(p.view.track.progress,before);
+  devices[1].onerror({error:{name:'NotAllowedError'}});
+  assert.equal(p.view.motion,'denied');assert(!devices[1].running);
+  p.loc.stop();p.resources(0);late();
+});
+
+test('系统拒绝访问运动数据时不切换接口，硬件异常不阻断 GPS',async t=>{
+  for(const kind of ['denied','missing','blocked']){
+    let constructed=0;
+    const p=phone(t,{userAgent:android,permission:()=>'denied',setup(win){
+      if(kind!=='denied')delete win.DeviceMotionEvent;
+      win.Accelerometer=class {
+        constructor(){
+          constructed++;
+          throw new DOMException('unavailable',kind==='missing'?'NotReadableError':'SecurityError');
+        }
+      };
+    }});
+    p.loc.begin(route);await flush();p.fix(0);p.advance(1000);p.fix(5);
+    assert.equal(constructed,kind==='denied'?0:1);
+    assert.equal(p.view.motion,kind==='missing'?'unavailable':'denied');
+    assert(p.view.hasSignal&&p.view.track.progress>4);
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('撤销定位时丢弃系统位置和衍生路线，只保留用户明确校准的推步起点',async t=>{
+  for(const manual of [false,true]){
+    const p=phone(t,{userAgent:android,setup:directEvents});
+    p.loc.begin(route);await flush();p.fix(1);
+    if(manual)p.loc.confirmOrigin(origin);
+    p.walk();assert.equal(p.view.track.source,'steps');
+    p.fail(1);
+    assert.equal(p.cache.size,0);assert.equal(p.view.track.lastFix,null);
+    assert.equal(!!p.view.track.p,manual);p.walk();
+    assert.equal(p.view.track.progress>0,manual);
+    p.loc.stop();p.resources(0);
+  }
+});
+
+test('系统锁定竖屏时，应用内横屏开关也会校正手机上沿指向',async t=>{
+  const p=phone(t,{userAgent:android,setup:directEvents});
+  p.loc.begin(route);await flush();p.fix(2);
+  const prev=M.screen;
+  try{
+    for(const rotation of [0,90,0]){
+      M.screen={rotation};
+      for(let n=0;n<10;n++){
+        p.advance(100);
+        p.win.emit('deviceorientationabsolute',{absolute:true,alpha:300,beta:0,gamma:0});
+      }
+      assert(Math.abs(p.view.track.heading-p.win.CPGeo.magneticBearing(60+rotation))<.01);
+    }
+  }finally{M.screen=prev;p.loc.stop()}
+});
+
+const systemPreference = 'cpmap.nav.system.v1';
+function preferences(values = new Map()) {
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key,value) => values.set(key,value),
+    removeItem: key => values.delete(key)
+  };
+}
+
+test('系统信息缺失或冲突时不猜测，用户指定后可定位，自动模式能重新识别', t => {
+  for (const setup of [
+    nav=>{nav.userAgentData={mobile:true}},
+    nav=>{nav.userAgent=android;nav.userAgentData={platform:'iOS'}},
+    nav=>{nav.userAgent=iphone;nav.userAgentData={platform:'Android'}},
+    nav=>{for(const k of ['userAgent','platform','userAgentData','maxTouchPoints'])
+      Object.defineProperty(nav,k,{configurable:true,get(){throw new DOMException('private','SecurityError')}})}
+  ]) {
+    const p=phone(t,{userAgent:'',setup(win){win.localStorage=preferences();setup(win.navigator)}});
+    assert.equal(p.view.mobile,false);assert.equal(p.view.mode,'auto');
+    assert.equal(p.loc.begin(route),false);assert.equal(p.loc.begin(null),false);
+    assert(p.loc.selectSystem('android'));assert(p.view.android&&!p.view.ios);
+    assert(p.loc.selectSystem('ios'));assert(p.view.ios&&!p.view.android);
+    assert.deepEqual(p.prompts,[]);p.resources(0);
+    assert(p.loc.selectSystem('auto'));assert.equal(p.view.system,'');
+    Object.defineProperty(p.win.navigator,'userAgentData',{value:{platform:'iOS'}});
+    Object.defineProperty(p.win.navigator,'userAgent',{value:''});
+    p.loc.selectSystem('auto');assert.equal(p.view.system,'ios');
+    assert(p.loc.begin(null));p.resources(1,0,0);p.loc.stop();p.resources(0);
+  }
+});
+
+test('手动系统偏好只写枚举，错误值无效，临时选择不覆盖已保存偏好', t => {
+  const values=new Map([[systemPreference,'not-a-profile'],['unrelated','unchanged']]);
+  const create=()=>phone(t,{setup(win){win.localStorage=preferences(values)}});
+  const p=create();assert.equal(p.view.system,'ios');
+  for(const id of [null,undefined,'auto:ios','ANDROID','__proto__',1])assert.equal(p.loc.selectSystem(id),false);
+  assert.equal(values.get(systemPreference),'not-a-profile');
+  p.loc.selectSystem('android');
+  assert.equal(values.get(systemPreference),'android');assert.equal(p.view.temporary,false);
+  const q=create();assert.equal(q.view.system,'android');assert.equal(q.view.detected,'ios');
+  q.loc.selectSystem('ios',{temporary:true});
+  assert.equal(q.view.temporary,true);assert.equal(q.view.system,'ios');
+  assert.equal(create().view.system,'android');
+  q.loc.selectSystem('auto');
+  assert.deepEqual([...values],[['unrelated','unchanged']]);
+  assert.equal(create().view.mode,'auto');p.resources(0);q.resources(0);
+});
+
+test('系统偏好无法保存或只读时立即生效并标为本页，刷新不冒充已保存', t => {
+  for(const fail of ['blocked','quota','silent']){
+    const p=phone(t,{userAgent:'',setup(win){
+      const deny=()=>{throw new Error('blocked')};
+      win.localStorage=preferences();
+      if(fail==='blocked')Object.defineProperty(win,'localStorage',{get:deny});
+      else win.localStorage.setItem=fail==='silent'?()=>{}:deny;
+    }});
+    assert(p.loc.selectSystem('ios'));
+    assert(p.view.temporary&&p.view.ios&&p.view.canGuide);p.resources(0);
+    assert(p.loc.begin());p.fix(7);assert(p.view.hasSignal);p.loc.stop();
+  }
+});
+
+test('运行中切换系统保留方向以外的进度与定位订阅，未识别时退回普通路线',async t=>{
+  const p=phone(t,{userAgent:'',setup(win){win.localStorage=preferences()}});
+  p.loc.selectSystem('android');p.loc.begin(route);await flush();p.fix(0);p.walk();
+  const progress=p.view.track.progress,watch=p.watches[0];
+  assert(progress>0);assert.equal(p.prompts.length,2);
+  for(const id of ['ios','android','android','ios']){
+    assert(p.loc.selectSystem(id));
+    assert.equal(p.view.track.progress,progress);
+    assert.equal(p.view.track.route,route);
+    assert.equal(p.watches.length,1);assert.equal(p.prompts.length,2);
+    p.resources(1);
+  }
+  p.loc.selectSystem('auto');p.resources(0);
+  assert.equal(p.view.guiding,false);assert.equal(p.view.track,null);assert.equal(p.cache.size,0);
+  watch.success(p.position(30));assert.equal(p.cache.size,0);
+});
+
+test('系统切换后旧授权失效，等待用户重试。拒绝授权不会因切换而恢复',async t=>{
+  let ok,grant=new Promise(resolve=>{ok=resolve});
+  const p=phone(t,{permission:()=>grant,setup(win){win.localStorage=preferences()}});
+  p.loc.begin(route);p.loc.selectSystem('android');ok('granted');await flush();
+  p.resources(1,0,0);assert.equal(p.view.motion,'unavailable');
+  grant='denied';p.loc.retry();await flush();p.fail(1);p.loc.selectSystem('ios');
+  assert.equal(p.view.motion,'denied');assert(p.view.denied);
+  assert.equal(p.active.size,0);assert.equal(p.win.count('devicemotion'),0);
+  assert.equal(p.prompts.length,4);assert.equal(p.watches.length,2);
+  p.loc.stop();p.resources(0);
+});
+
+test('切换时清理安卓备用传感器，后台不重启，明文入口不申请任何传感器',async t=>{
+  let starts=0,stops=0;
+  const p=phone(t,{userAgent:android,setup(win){
+    win.localStorage=preferences();
+    delete win.DeviceMotionEvent;
+    win.Accelerometer=class{start(){starts++}stop(){stops++}};
+  }});
+  p.loc.begin(route);await flush();assert.equal(starts,1);
+  p.loc.selectSystem('ios');assert.equal(stops,1);assert.equal(p.view.motion,'unsupported');
+  p.hide(true);p.loc.selectSystem('android');p.resources(0);
+  p.hide(false);assert.equal(starts,1);
+  p.loc.retry();await flush();assert.equal(starts,2);p.loc.stop();assert.equal(stops,2);
+  for(const protocol of ['http:','https:']){
+    const q=phone(t,{secure:false,userAgent:'',setup(win){
+      win.location={protocol};win.localStorage=preferences();
+    }});
+    q.loc.selectSystem('android');
+    assert.equal(q.view.canGuide,protocol==='http:');
+    assert.equal(q.loc.begin(route),false);q.resources(0);assert.deepEqual(q.prompts,[]);
+  }
+});
+
+test('实测与手动地标冲突时明确提示保留校准点，随后说明按步估算和恢复',async t=>{
+  const p=phone(t),hint=()=>p.win.CPNavUI.currentText({loc:p.view});
+  p.loc.begin(route);await flush();
+  p.loc.confirmOrigin(origin);
+  p.advance(3000);p.fix(20);
+  assert.match(hint(),/暂用校准点/);
+  p.walk();assert.match(hint(),/定位与校准点不符，按步数/);
+  p.advance(200);p.fix(7);
+  assert.equal(p.view.track.source,'gps');
+  assert.doesNotMatch(hint(),/校准点不符|按步数/);
+  p.loc.stop();p.resources(0);
+});
+
+test('只提供单次位置的浏览器可在前台定时定位，等待授权、切到后台、拒绝后不叠加请求',async t=>{
+  const p=phone(t),requests=captureSamples(p);
+  delete p.win.navigator.geolocation.watchPosition;
+  p.loc.begin();
+  assert.equal(requests.length,1);
+  requests[0].ok(p.position(0));
+  p.advance(9000);assert.equal(requests.length,1);
+  p.advance(3000);assert.equal(requests.length,2);
+  p.loc.stop({forget:true});
+  p.loc.begin(route);await flush();
+  p.advance(12000);
+  assert.equal(requests.length,3);
+  requests[1].ok(p.position(15));assert.equal(p.view.track.p,null);
+  requests[2].ok(p.position(7));assert(p.view.hasSignal);
+  p.advance(3000);assert.equal(requests.length,4);
+  p.hide(true);p.advance(12000);assert.equal(requests.length,4);
+  p.hide(false);assert.equal(requests.length,5);
+  requests[3].ok(p.position(25));assert(!p.view.hasSignal);
+  requests[4].fail({code:1});p.win.emit('online');p.advance(12000);
+  assert.equal(requests.length,5);
+  assert(p.view.denied);assert(!p.view.track.p);
+  p.loc.stop();p.resources(0);
+});
