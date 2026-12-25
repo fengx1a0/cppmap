@@ -1,14 +1,55 @@
 # AisleMap · 逛展地图
 
-The original application **小多web** was created by **多不会 (duobuhui)**. AisleMap is maintained by fengx1a0. This unofficial mobile map covers the ground floor of the National Exhibition and Convention Center in Shanghai for COMICUP 33.
+[**Open the map**](https://111.229.150.20/cpmap/) · [中文](README.md) · [Run locally](#run-locally) · [MIT](LICENSE)
 
-[Live map](https://111.229.150.20/cpmap/) · [iPhone field test](https://111.229.150.20/cpmap/check/) · [中文](README.md) · [MIT license](LICENSE)
+An unofficial mobile map for COMICUP 33 at the National Exhibition and Convention Center in Shanghai. Explore **8 ground-floor halls and 11,586 mapped locations** in your browser, from the metro exit to the aisle in front of your booth.
 
-The repository contains the full CP33 application, including eight halls, 11,586 fixed points, the walking network, entrance guides, offline cache, wish lists, the SQLite backup service, tests and deployment scripts. See [v1.5.1 build verification](docs/releases/v1.5.1.md).
+<p align="center">
+  <a href="docs/screenshots/overview.png"><img width="32%" src="docs/screenshots/overview.png" alt="All eight CP33 halls around the central plaza"></a>
+  <a href="docs/screenshots/booth.png"><img width="32%" src="docs/screenshots/booth.png" alt="Booth 贰T69 in Hall 2.1, its themed section and neighboring booths"></a>
+  <a href="docs/screenshots/navigation.png"><img width="32%" src="docs/screenshots/navigation.png" alt="Simulated navigation to 贰T69 with 23 m remaining and a left turn in 9 m"></a>
+</p>
+<p align="center"><sub>Overview · Booth · Navigation (simulated location)</sub></p>
+
+## A walk from Hall 7.1 to booth 贰T69
+
+Search for `2T69`, open **贰T69**, and tap **去这里** (Directions). The route starts at your current location by default. To plan ahead, choose **常服普票入口** (general admission) as the starting point.
+
+AisleMap models walkable space on a **half-meter grid**. Routes lead to the aisle in front of a booth, weaving around columns, partitions and queue barriers. The planner accounts for one-way access at Hall 7.1 and the change in pedestrian flow on the west walkway at 3 pm.
+
+From Hall 7.1, leave through Gate 01 and follow the commercial arcade to the northeast passage. Your route preference determines which gate you take into Hall 2.1.
+
+| Preference | Hall 2.1 entrance | Approx. walk |
+| --- | --- | ---: |
+| Default | Gate 03 | 375 m |
+| Wider aisles | Gate 01 | 383 m |
+| Main gates | Gate 01 | 373 m |
+
+The arrow follows your progress, and the route card counts down to the next turn. If location updates stop, the phone can estimate short stretches from steps and heading until a reliable fix returns. Indoor accuracy varies. Use the circle to gauge uncertainty and check the last few meters against booth numbers and gate signs.
+
+## At the convention
+
+- **Choose your ticket type** to see how to get from a metro exit or drop-off point to your entrance. Six admission categories are available.
+- **Find stamp stops by hall** with a search like `二馆集章`. That gives you the 35 stops in Hall 2.1 out of 171 marked booths. You can also search by street, exhibitor or amenity.
+- **Share a wish list** by sending a text code to a friend. They can paste it to import your picks and optional notes. Each of you can filter by hall and check off visits independently.
+- **Load the map before arriving** to use search, entrance guides, routes and wish lists offline. Once the HTTPS page shows **本版已缓存**, you can also reopen it offline while the browser retains its cache.
+
+<details>
+<summary>See the entrance guide, cross-hall route and wish list</summary>
+
+<p align="center">
+  <a href="docs/screenshots/access.png"><img width="32%" src="docs/screenshots/access.png" alt="Directions from Metro Line 2 Exit 5 to the general admission entrance in Hall 7.1"></a>
+  <a href="docs/screenshots/route.png"><img width="32%" src="docs/screenshots/route.png" alt="The 375 m walk from general admission to 贰T69, with gate directions"></a>
+  <a href="docs/screenshots/wishlist.png"><img width="32%" src="docs/screenshots/wishlist.png" alt="A sample wish list with hall filters, notes, sharing controls and one of four stops visited"></a>
+</p>
+
+</details>
+
+Location and motion data stay on the phone. Wish lists are stored in the current browser with optional [cloud backup](server/README.md). Copy a sharing code before switching browsers, devices or site addresses.
 
 ## Run locally
 
-Use Python 3.10 or later with SQLite. The npm commands require Node.js 22.2 or later.
+Use Python 3.10+ with SQLite, Node.js 22.2+ and npm.
 
 ```sh
 git clone https://github.com/fengx1a0/cppmap.git
@@ -16,47 +57,10 @@ cd cppmap
 npm start
 ```
 
-Open the [map](http://127.0.0.1:8787/cpmap/) or [field test](http://127.0.0.1:8787/cpmap/check/). The preview listens on loopback. Press Ctrl+C to stop it and clean up the temporary backup database. Local browser storage persists. You can also use Python alone and select a different port.
+Open the [local map](http://127.0.0.1:8787/cpmap/) or [location check](http://127.0.0.1:8787/cpmap/check/). Run `npm run test:position` to replay [19 positioning scenarios](docs/position-replay.md), including walks between halls, missed turns and signal loss.
 
-```sh
-python3 tools/build.py
-python3 -B tests/serve.py --preview --port 8787
-```
+[Development and testing](CONTRIBUTING.md) · [Deployment](deploy/README.md) · [Phone navigation](docs/navigation.md) · [Changelog](CHANGELOG.md)
 
-For production, serve the map over HTTPS and keep the database outside the web root. The [deployment guide](deploy/README.md) covers Ubuntu, Nginx, systemd, certificates, renewal, rollback and the [backup API](server/README.md). Credentials and live user records are not distributed.
+## Credits and license
 
-## Using the map
-
-- Select a destination from search, the map or your wish list. The start defaults to your current location. A suitable fix starts route planning automatically. A ticket entrance or a manually chosen start takes precedence for that plan. If no fix is available, the destination stays selected while you retry or choose a landmark.
-- Open the map before reaching the venue. Its current tab can work offline after loading. The HTTPS version also supports offline reopening once the map reports a complete cache and the browser retains it.
-- A filled arrow shows travel direction or phone orientation, depending on the available sensors. An outlined arrow points along the route. A dot means no usable direction is available. Amber indicates an estimate or a position that needs checking. In map mode, tap 看朝向 after locating to enable the compass without counting steps.
-- During navigation, a colored label shows positioning quality. The circle indicates the estimated radius in meters. Tap 强制校准 next to the remaining distance to request a fresh position. 校准成功 means a new usable fix was accepted. 校准失败 means none was available. This action leaves the planned destination in place.
-- Starting navigation enables route tracking and step detection. Planning requests a temporary fix for up to eight seconds. The browser provides foreground location fixes. After roughly three seconds without a suitable fix, the app tries to obtain a fresh reading. When signal drops, a known position and detected steps can support a labeled estimate. When both position and direction are uncertain after a stop, the app keeps the last position and counts steps without advancing the marker. Keep walking as usual. Tracking resumes automatically when supported by the sensors. A single turn does not trigger a warning. Verify gates and booth numbers against signs. A phone cannot reliably distinguish adjacent booths or floors.
-- Wish lists work locally. Device backup is optional. A changed or missing identity pauses automatic merging. Changing host, protocol or browser creates a separate storage context. Use a CP33 sharing code to copy selected places and optional notes. Visit status and credentials stay behind.
-
-## Build and verify
-
-`npm run build` produces `dist/index.html`, `dist/sw.js` and `dist/check/index.html`. Browser tests use Google Chrome installed locally and the Playwright WebKit and Firefox engines. These tests use phone viewports and synthetic inputs. Field accuracy requires measurements on site.
-
-```sh
-npm ci
-npx playwright-core install webkit firefox
-npm test
-npm run test:routes
-npm run test:mobile
-npm run test:navigation
-npm run test:origin
-npm run test:arrow
-npm run test:calibration
-npm run test:turns
-npm run test:walls
-npm run test:offline-navigation
-npm run test:heading
-npm run test:system
-CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes
-npm run test:field
-```
-
-Run `node tools/replay-position.cjs` to reproduce 19 synthetic scenarios. Run `node tools/replay-heading.cjs` to compare [heading sources and interference](docs/heading.md). For physical measurements, use the [field test](docs/field-test.md) and pipe the summary to `node tools/compare-field.cjs`. See the [positioning plan](docs/positioning-plan.md) for limits and suggested on-site checks.
-
-All project code is released under the [MIT License](LICENSE). See [attribution](NOTICE.md), [contributing](CONTRIBUTING.md) and [security guidance](SECURITY.md). OpenStreetMap data excerpts are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), licensed under ODbL 1.0.
+**多不会 (duobuhui)** created the original application, **小多web**. AisleMap is adapted and maintained by fengx1a0. Project code is available under the [MIT License](LICENSE). Fan booth numbers are inferred from the floor plan. Follow on-site signs and staff directions. See [data sources and attribution](NOTICE.md) and [security guidance](SECURITY.md).

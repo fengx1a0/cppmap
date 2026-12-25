@@ -9,3 +9,58 @@
 5. 不提交真实用户记录、生产数据库、证书、私钥、浏览器缓存、个人路径、测试输出或未获授权的原版素材。
 
 Contributions are welcome in English or Chinese. Keep changes focused, include regression tests and label synthetic results clearly. Please submit only work you have permission to share under the repository's license.
+
+## 本地预览 · Local preview
+
+`npm start` 用 Python 标准库构建并启动预览。也可以单独运行以下命令，端口被占用时修改 `--port`。
+
+```sh
+python3 tools/build.py
+python3 -B tests/serve.py --preview --port 8787
+```
+
+打开[本地地图](http://127.0.0.1:8787/cpmap/)或[定位自测页](http://127.0.0.1:8787/cpmap/check/)。服务只监听本机。按 Ctrl+C 停止时会清理预览用的临时备份数据库，浏览器里的心愿仍保留在原站点。
+
+The preview uses Python 3.10+ with SQLite. It listens on loopback. Stopping the server clears its temporary backup database. Wish lists in browser storage remain on the original site.
+
+## 构建与复验 · Build and test
+
+开发测试使用 Node.js 22.2+、npm、本机 Google Chrome 和 Playwright 管理的 WebKit、Firefox。先安装锁定的依赖，再按需运行手机端测试。
+
+Use Node.js 22.2+, npm and a local Google Chrome installation. Install the pinned dependencies and browser engines, then run the checks that cover your change.
+
+```sh
+npm ci
+npx playwright-core install webkit firefox
+npm run build
+npm test
+npm run test:position
+```
+
+| 范围 / Scope | 命令 / Commands |
+| --- | --- |
+| 手机布局与系统选择 / Mobile UI | `npm run test:mobile` · `npm run test:system` |
+| 路网与起点 / Routing | `npm run test:routes` · `npm run test:origin` |
+| 导航与方向 / Navigation | `npm run test:navigation` · `npm run test:heading` · `npm run test:arrow` |
+| 校准与行走 / Tracking | `npm run test:calibration` · `npm run test:turns` · `npm run test:walls` |
+| 离线与心愿 / Offline use and wish lists | `npm run test:offline-navigation` · `CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes` |
+| 现场验证 / Field testing | `npm run test:venue` · `npm run test:field` |
+
+- `npm run test:position` 复演 [19 种合成定位场景](docs/position-replay.md)。另见[方向误差](docs/heading.md)和[场馆核验](docs/venue-evaluation.md)。浏览器使用模拟的手机尺寸和传感器输入，场馆精度需要现场测量。
+- 实测可用 [iPhone 自测页](https://111.229.150.20/cpmap/check/)。按[现场步骤](docs/field-test.md)复制摘要到 Mac 后，运行 `pbpaste | node tools/compare-field.cjs`。见[摘要汇总](docs/compare-field.md)和[定位方案](docs/positioning-plan.md)。
+- 默认在本机使用临时数据。用 `CPMAP_URL` 指定有权验收的站点时，保持真实备份写入关闭。需要测试写入时，隔离测试身份并只清理经核验的合成记录。
+
+Browser tests use mobile viewports and synthetic inputs. [Field measurements](docs/field-test.md) are needed to assess accuracy at the venue. Use `CPMAP_URL` only for sites you are authorized to test. Keep backup writes isolated from real accounts.
+
+## 代码结构 · Project layout
+
+| 模块 | 职责 |
+| --- | --- |
+| `index.html`、`boot.js`、`sw.js`、`tools/build.py` | 启动、单文件打包、版本校验和离线缓存 |
+| `floor.js`、`map.js`、`event.js` | 八馆平面、点位、搜索、路网和场次规则 |
+| `drawing.js`、`cards.js`、`app.js` 与样式 | 手势、键盘、地图标注、地点及路线卡 |
+| `geo.js`、`direction.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
+| `store.js`、`wishes.js`、`server/` | 心愿单、文字码、本机记录和可选备份 |
+| `tools/field/`、`tests/`、`deploy/` | 手机自测、自动回归和发布脚本 |
+
+构建产物为 `dist/index.html`、`dist/sw.js` 和 `dist/check/index.html`。核对[线上构建](docs/releases/v1.5.1.md)、[部署与回退手册](deploy/README.md)和[备份接口](server/README.md)。[HTTP 入口](http://111.229.150.20/cpmap/)支持手动规划，定位和离线重开请用 [HTTPS 地图](https://111.229.150.20/cpmap/)。
