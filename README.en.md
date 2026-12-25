@@ -11,7 +11,7 @@ An unofficial mobile map for COMICUP 33 at the National Exhibition and Conventio
 </p>
 <p align="center"><sub>Overview · Booth · Navigation (simulated location)</sub></p>
 
-## A walk from Hall 7.1 to booth 贰T69
+## Hall 7.1 to 贰T69
 
 Search for `2T69`, open **贰T69**, and tap **去这里** (Directions). The route starts at your current location by default. To plan ahead, choose **常服普票入口** (general admission) as the starting point.
 
