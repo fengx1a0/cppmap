@@ -105,3 +105,10 @@ test('门号校准能减轻短步长偏差，估算、相邻门和摊号均不�
     assert.equal(r.arrival.cause, 'fix', row.id);
   }
 });
+
+test('有稳定步伐时抑制中等场内漂移，保留弱信号时真实的不确定性',()=>{
+  const {medium,coarse}=byId;
+  assert(medium.p95<8&&medium.usable10Pct>97);
+  assert(medium.accepted<medium.fixes&&medium.accepted>0);
+  assert(coarse.p95>10&&coarse.trustedPct===0);
+});

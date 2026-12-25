@@ -43,6 +43,20 @@
     return best;
   }
 
+  function headingDifference(r, d, bearing) {
+    const tangent = angle(along(r, max(0, d - .7)), along(r, min(r.dist, d + 3)));
+    const diff = abs(delta(bearing, tangent));
+    if (diff <= 40 || diff > 140) return diff;
+    // The step estimate can lead or trail a turn by a few metres. Use a
+    // nearby leg to interpret the bearing, never to skip ahead to the bend.
+    for (let i = 1; i < r.points.length && r.lens[i - 1] <= d + 4; i++) {
+      if (r.lens[i] < d - 4 || r.lens[i] - r.lens[i - 1] < 1) continue;
+      const local = abs(delta(bearing, angle(r.points[i - 1], r.points[i])));
+      if ((local <= 30 && r.lens[i] >= d) || (local >= 150 && r.lens[i - 1] <= d)) return local;
+    }
+    return diff;
+  }
+
   // Resolve only nearby cells on the navigable floor, never an arbitrary
   // boundary cell for an out-of-venue fix. Do not cross a hall wall to snap.
   function floorPoint(M, K, p, limit) {
@@ -76,17 +90,22 @@
       arrived:false, near:false, lost:false, paused:false, uncertain:false
     };
     let anchorAt = 0, lastReading = 0, lastStep = 0, walked = 0, stepCount = 0;
-    let jump = null, arrival = null, reverseSteps = 0, mismatch = 0;
+    let jump = null, arrival = null, forwardSteps = 0, reverseSteps = 0, mismatch = 0;
     let strideAnchor = null, stride = null, originalDistance=0;
     let initialRadius = 0, manualBase = false, selectedRoute = null, stillAccuracy = 0;
 
+    function resetCourse() {
+      forwardSteps = reverseSteps = mismatch = 0;
+    }
     function anchor(p, now, radius, source) {
       manualBase=source==='manual';
-      anchorAt = now; initialRadius = radius; walked = 0; reverseSteps = 0; mismatch = 0;
+      anchorAt = now; initialRadius = radius; walked = 0;
+      if (source !== 'gps') resetCourse();
       Object.assign(state, {p:p.slice(0, 2), measuredAt:now, radius, source, lost:false,
         paused:false, uncertain:false, reason:'', near:false});
     }
     function useRoute(route, now) {
+      resetCourse();jump=null;
       selectedRoute=route;
       state.route=route;state.progress=0;state.arrived=false;state.near=false;
       originalDistance=route?route.dist:0;
@@ -134,21 +153,24 @@
       state.lost=true;
       return true;
     }
+    function canMatch(p, q, radius) {
+      const a=K.zoneAt(...p), b=K.zoneAt(...q.point);
+      return (a===b || a>8 && b>8) && q.error<=clamp(radius*.70,5,12) &&
+        nav.validLeg(p,q.point) && nav.straight(p,q.point,.21);
+    }
     function match(p, now, fresh) {
       const r=state.route;
       if (!state.running || !r) return;
       const prior = fresh ? null : state.progress;
       const q=projectOnRoute(r,p,prior,16);
-      const a=K.zoneAt(...p), b=K.zoneAt(...q.point);
-      const sameHall=a===b || a>8 && b>8;
-      const band=clamp(state.radius*.70,5,12);
-      if (sameHall && q.error<=band && nav.validLeg(p,q.point) &&
-          nav.straight(p,q.point,.21)) {
+      if (canMatch(p,q,state.radius)) {
         state.progress=q.d;
         state.p=q.point;
         return;
       }
       // A live origin is ephemeral. It is never inserted into M.index.
+      resetCourse();
+      const a=K.zoneAt(...p);
       const here={k:'position',name:'当前位置 · '+nav.location(...p),h:a>0&&a<9?a:0,p,at:p};
       const route=nav.route(here,r.to,r.preference);
       if (!route) {
@@ -165,11 +187,13 @@
       arrival=null;
     }
     function pause(reason) {
+      resetCourse();
       lose(reason);
       state.paused=true;state.reason=reason;state.heading=null;state.near=false;
       strideAnchor=jump=null;
     }
     function revoke(){
+      resetCourse();
       // Drop the position and any automatically rerouted path derived from
       // it. An explicitly confirmed landmark may still support step counting.
       jump=arrival=strideAnchor=stride=state.lastFix=null;
@@ -179,11 +203,16 @@
       Object.assign(state,{p:null,measuredAt:0,heading:null,source:'waiting',
         radius:0,paused:false,progress:0,route:selectedRoute,reason:'denied'});
     }
-    function fix(reading, now) {
+    function fix(reading, now, still=false) {
       const c=reading && reading.coords, at=reading && reading.timestamp;
       if (finite(at)&&at<=lastReading)return false;
       if (!c || !finite(at) || at>now+1500 || now-at>8500 ||
           !finite(c.accuracy) || c.accuracy<=0) {arrival=null;return false}
+      // A delayed provider callback can still be newer than the previous
+      // GPS fix while trailing the latest observed walk by several strides.
+      if (!state.paused && state.source==='steps' && state.measuredAt-at>1200) {
+        arrival=null;return false;
+      }
       const raw=geo.project(c.latitude,c.longitude);
       if(!raw.every(finite)){arrival=null;return false}
       const acc=c.accuracy;
@@ -204,7 +233,7 @@
       // A recently confirmed sign is useful when indoor fixes consistently
       // land an aisle away. Protect it briefly while there is independent
       // evidence of movement. Never apply a permanent offset to the GPS.
-      const quiet=finite(c.speed)&&c.speed>=0&&c.speed<.2;
+      const quiet=finite(c.speed)?c.speed>=0&&c.speed<.2:still&&now-at<=1000;
       if(manualBase && !state.paused && at-anchorAt<=60000 &&
           (at-anchorAt<=12000 || quiet || at-lastStep<=8500) && distance(p,state.p)>12){
         lose('anchorMismatch');
@@ -215,18 +244,35 @@
       const reliable=state.measuredAt>0;
       const acrossWall=state.p&&(!nav.validLeg(state.p,p)||!nav.straight(state.p,p,.18));
       const closeInTime=now-state.measuredAt<10000;
+      const quality=hypot(geo.uncertainty,acc);
+      // Step evidence can span several high-frequency watch callbacks.
+      // A lone fix must not undo a walk or choose a different aisle. Let
+      // precise observations take over again after a break in the walk.
+      const recent=state.running && !state.paused && state.p && now-lastStep<=2500 &&
+        (at-anchorAt<=8500 || (acc>10 && state.lastFix && at-state.lastFix.at<=45000));
+      const direction=recent && forwardSteps>=2 ? 1 : recent && reverseSteps>=3 ? -1 : 0;
+      const moving=recent && (direction!==0 || walked>=1);
+      const projection=moving && projectOnRoute(state.route,p,state.progress,16);
+      // Allow a good fix to correct a few missed strides. Require agreement
+      // sooner for readings too imprecise to resolve a ten metre aisle.
+      const rollback=acc>10 ? 3 : clamp(1.5*acc,3,10);
+      const conflict=moving && (!canMatch(p,projection,quality) ||
+        abs(projection.d-state.progress)>12 || direction*(projection.d-state.progress)<-rollback);
       // A second independent fix can place the visitor in another corridor.
       // Never draw a direct segment between opposite sides of a wall.
       if (state.p && reliable && !state.paused && now-state.measuredAt<16000 &&
-          ((acrossWall&&closeInTime)||distance(p,state.p)>max(36, 2*acc + state.radius + 3*(now-state.measuredAt)/1000))) {
-        if(!jump||now-jump.at>12000||distance(p,jump.p)>max(7,min(acc,14))||
-            K.zoneAt(...p)!==K.zoneAt(...jump.p)||!nav.validLeg(jump.p,p)){
-          jump={p,at};state.reason='jump';arrival=null;return false;
+          (conflict||(acrossWall&&closeInTime)||distance(p,state.p)>max(36, 2*acc + state.radius + 3*(now-state.measuredAt)/1000))) {
+        const agrees=jump && at-jump.at<=12000 && distance(p,jump.p)<=max(7,min(acc,14)) &&
+          K.zoneAt(...p)===K.zoneAt(...jump.p) && nav.validLeg(jump.p,p) && nav.straight(jump.p,p,.18);
+        if(!agrees || at-jump.at<750 || (conflict && acc>15)){
+          if(!agrees)jump={p,at};
+          state.reason='jump';arrival=null;return false;
         }
+        resetCourse();strideAnchor=null;
       }
       const first=!state.p||state.paused;
       jump=null;
-      const quality=hypot(geo.uncertainty,acc);
+      if(!recent)resetCourse();
       if (acc<=15) state.lastFix={p,at,accuracy:acc};
       if (finite(c.heading)&&c.heading>=0&&c.heading<360&&finite(c.speed)&&c.speed>.65)
         state.heading=geo.bearing(c.heading);
@@ -241,22 +287,20 @@
         ?min(18,1.5*min(acc,stillAccuracy)):min(3,acc*.55);
       const settled=continuous && state.source==='gps' &&
         d<hold && (!finite(c.speed)||c.speed<.45);
-      stillAccuracy=quiet?acc:0;
+      stillAccuracy=quiet&&!moving?acc:0;
       let position=settled?old:p;
       // On a short, observed walk, the current route progress already
       // includes the steps since the last fix. Correct it gradually while
       // observations agree on the same unobstructed part of the route.
       // A fresh start, turn across a wall or recovery always uses the fix.
-      if(continuous && state.running && state.source==='steps' && !state.uncertain &&
-          !manualBase && !quiet && walked>=1 && acc<=20 && d<=min(18,acc*1.5)){
-        const q=projectOnRoute(state.route,p,state.progress,10);
-        if(q.error<=clamp(acc*.85,4,12)&&abs(q.d-state.progress)<=min(16,acc*1.5)){
-          const gain=clamp(3/acc,.22,.6);
-          const adjusted=along(state.route,state.progress+gain*(q.d-state.progress));
-          if(K.zoneAt(...adjusted)===K.zoneAt(...p)&&nav.validLeg(p,adjusted)&&
-            nav.straight(p,adjusted,.21)&&nav.validLeg(old,adjusted)&&
-            nav.straight(old,adjusted,.21))position=adjusted;
-        }
+      if(continuous && !settled && !conflict && direction && acc<=20 && d<=min(18,acc*1.5)){
+        const gain=acc>10 ? .2 : clamp(3/acc,.22,.6);
+        const change=gain*(projection.d-state.progress);
+        const correction=acc>10 && direction*change<-.2 ? -.2*direction : change;
+        const adjusted=along(state.route,state.progress+correction);
+        if(K.zoneAt(...adjusted)===K.zoneAt(...p)&&nav.validLeg(p,adjusted)&&
+          nav.straight(p,adjusted,.21)&&nav.validLeg(old,adjusted)&&
+          nav.straight(old,adjusted,.21))position=adjusted;
       }
       anchor(position,at,quality,'gps');
       if(!settled || first)match(state.p,now,first);
@@ -305,15 +349,17 @@
       if(!event || !finite(event.at)||!finite(event.meters)||event.meters<.2||event.meters>1.4||
          event.at<=lastStep||event.at<anchorAt||!r||!state.running||!state.p||state.paused)return false;
       tick(event.at); if(state.paused)return false;
+      if(event.at-lastStep>2500)resetCourse();
       lastStep=event.at;stepCount++;
       const p=state.p, d=state.progress, m=event.meters;
-      const next=along(r,min(r.dist,d+3));
-      const tangent=angle(along(r,max(0,d-.7)),next);
-      const bearing=event.confidence>=.52&&finite(event.heading)?geo.magneticBearing(event.heading):null;
+      const bearing=event.confidence>=.52&&finite(event.heading)&&event.heading>=0&&event.heading<=360
+        ?geo.magneticBearing(event.heading):null;
       if(bearing!==null)state.heading=bearing;
-      const diff=bearing===null?0:abs(delta(bearing,tangent));
+      const diff=bearing===null?0:headingDifference(r,d,bearing);
+      forwardSteps=bearing!==null&&diff<=68?forwardSteps+1:0;
       reverseSteps=diff>140?reverseSteps+1:0;
       mismatch=diff>68&&diff<=140?mismatch+1:0;
+      if(reverseSteps || mismatch)strideAnchor=null;
       if(mismatch>=5){pause('direction');return false}
       if ((reverseSteps>0&&reverseSteps<3)||mismatch>=2)return false;
       // Constrain dead reckoning to the chosen walkable route. With no

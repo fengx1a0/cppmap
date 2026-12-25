@@ -234,9 +234,10 @@ function decorate(c,v,state){
  function text(str,x,y,cl,z){if(z){c.lineWidth=z;c.strokeStyle='rgba(255,255,255,.93)';c.strokeText(str,x,y)}color(cl);c.fillText(str,x,y)}
  function limited(str,n){return str.length>n+1?str.slice(0,n)+'…':str}
  function pos(p){return v.at(p)}
- if(state.loc?.on&&state.loc.track.p){
-  const [x,y]=pos(state.loc.track.p);
-  register(null,x-16,y-16,32,32,true);
+ const marker=window.CPNavUI?.marker(state);
+ if(marker){
+  const [x,y]=pos(marker.point);
+  register(null,x-21,y-21,42,42,true);
  }
  function tag(p,txt,options){
   var o=options||{};
@@ -272,11 +273,14 @@ function decorate(c,v,state){
   size(sz,750);
   var W=Math.max(41,Math.ceil(c.measureText(title).width)+24),H=subtitle?46:30;
   if(subtitle){size(11,600);W=Math.max(W,c.measureText(subtitle).width+18)}
-  var l=Math.round(x-W/2),bot=(below&&y+H+19<state.mapBottom)||y<60,top=bot?y+13:y-H-14;
+  var isOrigin=marker?.planned&&action==='from',gap=isOrigin?24:14;
+  var l=Math.round(x-W/2),bot=(below&&y+H+gap+5<state.mapBottom)||y<60,top=bot?y+gap:y-H-gap;
   l=Math.min(w-W-(screen?54:65),Math.max(boundLeft+4,l));var mid=l+W/2;
   register(p,l,top,W,H,true,0,action);
-  disk(x,y,10,'rgba(29,71,107,.16)');mark(x,y,cl,5.3);
-  c.strokeStyle=cl;c.lineWidth=2.5;c.beginPath();c.moveTo(x,y);c.lineTo(x,bot?top:top+H);c.stroke();
+  if(!isOrigin){
+   disk(x,y,10,'rgba(29,71,107,.16)');mark(x,y,cl,5.3);
+   c.strokeStyle=cl;c.lineWidth=2.5;c.beginPath();c.moveTo(x,y);c.lineTo(x,bot?top:top+H);c.stroke();
+  }
   tile(l,top,W,H,10,cl,4);
   var tx=cl===gold?ink:white;
   size(sz,750);text(title,mid,top+15.5,tx);

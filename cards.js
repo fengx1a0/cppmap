@@ -320,7 +320,7 @@ function journey(s){
    !loc.secure?'当前环境不支持安全定位。请用系统浏览器打开 HTTPS 地图。':
    !loc.canGuide?'当前浏览器未开放定位和运动数据。可查看全程，或用系统浏览器打开。':
    loc.geoMissing?'当前浏览器未开放定位。开始后可确认起点，按步数估算。':
-   a.k==='position'?'定位范围约 '+Math.ceil(Math.hypot(window.CPGeo.uncertainty,a.accuracy))+' 米。开始导航后将持续定位，并按可用步数校正。':
+   a.k==='position'?'定位范围约 '+Math.ceil(Math.hypot(window.CPGeo.uncertainty,a.accuracy))+' 米。空心箭头指示出发方向。开始导航后持续定位，结合步数和朝向校正。':
    '开始导航会使用定位和可用的运动数据，仅在本机处理。';
   body=start+sm+notice+'<p class="navConsent">'+consent+'</p>'+list;
  }
@@ -333,7 +333,8 @@ function about(s){
  (s.loc?.mobile?'<strong>手机定位</strong><p>'+(s.loc.android?
  '请用 HTTPS 打开，开启手机定位，并允许浏览器和本网站使用精确位置。若无法计步，请检查网站的运动传感器权限。应用内打不开定位时，可用 Chrome 打开。':
  '请在 HTTPS 页面允许 Safari 使用精确位置与运动数据。')+
- '蓝点代表系统定位，橙色表示上次位置或估算。范围圈为误差参考，无法精确区分相邻摊位或楼层。</p>'+
+ '蓝色表示系统定位，橙色表示上次位置、手动校准或估算。范围圈为误差参考，无法精确区分相邻摊位或楼层。</p>'+
+ '<p>实心箭头表示行进方向或手机朝向，空心箭头只指示路线。没有可靠方向和路线时显示圆点。在首页定位后可点「看朝向」开启罗盘。</p>'+
  '<p>请保持此页在前台，手机顶部朝行进方向。导航时约 3 秒没有新位置会尝试刷新。失去定位后按实测步数沿蓝线估算。可点「我在此门」或「按地点校准」，选择眼前的地标。</p>'+
  '<p>仅在本标签页参考 15 分钟内的最近可靠馆内位置。结束导航后停止监听。应用不会把位置和运动数据写入心愿或发给服务器。</p>':'')+
  (s.loc?.ios&&s.loc.secure?'<p class="mapCredit"><a href="./check/" target="_blank" rel="noopener noreferrer">iPhone 定位自测</a> · 测步行距离和定位偏差</p>':'')+

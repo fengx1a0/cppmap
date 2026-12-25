@@ -8,6 +8,8 @@
 | `heading(now)` | 返回 `{heading, confidence}`。前者为屏幕上沿相对磁北顺时针的度数，缺失为 `null`。后者为 0 至 1 的设备朝向权重，不代表步数可靠性或定位精度 |
 | `motion(event, now)` | 传入 `devicemotion`。确认一次落步时返回 `{meters, heading, confidence, at}`，其中 `at` 是确认时刻。其他情况返回 `null` |
 | `calibrate(metersPerStep)` | 只应用可靠定位段的平均步长。接收 0.36 至 0.98 米，扣除当时步频的影响，以 25% 权重更新基准 |
+| `still(now)` | 持续平稳的重力数据可在缺少速度时辅助判断静止。缺失回调时失效 |
+| `clearHeading()` | 屏幕旋转时只清理未来会错位的朝向，保留步态 |
 | `reset()` | 切后台、恢复和中断时清空波形与罗盘。步长校准只在该实例内保留 |
 
 ## 信号处理与局限
@@ -19,11 +21,14 @@
 
 ## 磁北方向
 
-- Safari 优先采用 [WebKit 的磁北读数](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/ios/WebCoreMotionManager.mm#L295-L300)，加上[屏幕旋转角](https://www.w3.org/TR/screen-orientation/#current-orientation-angle)。[Apple 的精度定义](https://developer.apple.com/documentation/corelocation/clheading/headingaccuracy)中负值表示无效。本模块也排除超过 50° 的精度值。
+- Safari 优先采用 [WebKit 的磁北读数](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/ios/WebCoreMotionManager.mm#L295-L300)，设备姿态完整时与安卓共用水平投影，只有部分倾角数据时加上[屏幕旋转角](https://www.w3.org/TR/screen-orientation/#current-orientation-angle)。[Apple 的精度定义](https://developer.apple.com/documentation/corelocation/clheading/headingaccuracy)中负值表示无效。本模块也排除超过 50° 的精度值。
 - [Android Chrome 的普通方向事件](https://developer.chrome.com/blog/device-orientation-changes)默认可提供相对角。没有 WebKit 罗盘时，只使用明确带 `absolute === true` 的事件。相对角既不覆盖也不延长绝对方向的有效期。
 - 按 [W3C 设备方向规范第 3.1 节及附录 A.2](https://www.w3.org/TR/orientation-event/) 的 Z-X′-Y″ 旋转矩阵，把指向当前屏幕上沿的向量投影到[磁北坐标系](https://www.w3.org/TR/orientation-sensor/)。屏幕朝上平放时，方位为屏幕旋转角减 `alpha`，横屏倾斜时还要用 `beta` 和 `gamma` 修正。三轴有空值或越界、屏幕朝下或接近竖直时丢弃读数。旧接口若只提供 `alpha`，权重最多为 0.4。
 - 标准事件没有罗盘精度字段。至少 4 个相近读数，权重才可能达到计步所需的 0.52，上限为 0.75。每次确认相隔至少 80 毫秒，避免 [Firefox 通过两种事件派发同一读数](https://github.com/mozilla-firefox/firefox/blob/main/dom/system/nsDeviceSensors.cpp#L409-L425)时重复计入。屏幕旋转、读数间隔超过 600 毫秒或方向突变时重新确认。阈值是工程估计，稳定读数也可能受场馆金属结构影响而持续偏离磁北。
 - 两类罗盘都按短弧处理跨北向和跳点，超过 0.6 秒逐渐降权，满 2 秒失效。持续转动时降低权重，持续摆动时权重上限为 0.15。磁偏角由[地图配准模块](positioning.md)统一处理。将手机自然握在身前、屏幕上沿朝行进方向有助于辨向。
+
+- [角速度](https://developer.mozilla.org/en-US/docs/Web/API/DeviceMotionEvent/rotationRate)可用时，短时核对手机是否确实发生了足以解释磁罗盘跳变的转动。只有连续、有响应的记录才启用。三轴转速模长只用于这个检查和摆动过滤。对无法解释的突变降权，最多等待约 3.5 秒。持续磁干扰、缓慢偏转或运动数据缺失时仍可能出错。
+- [方向融合](heading.md)把可信罗盘转换到馆图坐标，再与设备航向和未吸附的多笔位置核对。屏幕旋转保留步频，校准、暂停、系统切换和退出会清空短期航向。
 
 ## 复验记录
 

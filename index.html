@@ -80,7 +80,10 @@ html,body{margin:0;width:100%;height:100%;background:#e5eeeb;color:#182b38;font-
   <button data-act="fit" class="card" id="fit" aria-label="回到全图" data-icon="fit" title="回到全图"></button>
  </aside>
  <div id="scale"><b>50 m</b><i></i></div>
- <button id="locateReadout" class="card" data-act="navReadout" hidden></button>
+ <div id="locateReadout" class="card" hidden>
+  <button data-act="navReadout" id="locationText"></button>
+  <button data-act="navCompass" id="navCompass" aria-pressed="false" hidden>看朝向</button>
+ </div>
  <div id="toaster" role="status" hidden></div>
  <button id="floatInfo" aria-label="地图说明" data-icon="info" data-act="info" hidden></button>
  <section id="cpAccess" role="dialog" aria-modal="true" aria-label="CP33 入场指引" hidden></section>
@@ -94,6 +97,7 @@ html,body{margin:0;width:100%;height:100%;background:#e5eeeb;color:#182b38;font-
 <script src="./geo.js"></script>
 <script src="./motion.js"></script>
 <script src="./tracker.js"></script>
+<script src="./direction.js"></script>
 <script src="./location.js"></script>
 <script src="./navigation-ui.js"></script>
 <script src="./drawing.js"></script>

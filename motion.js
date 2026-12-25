@@ -11,10 +11,7 @@
   const gain = (dt, tau) => 1 - exp(-dt / tau);
   const rad = Math.PI / 180;
 
-  function absoluteDirection({ alpha, beta, gamma }, angle) {
-    if (!finite(alpha) || alpha < 0 || alpha >= 360) return null;
-    // 旧接口只有 alpha 时保留低权重估计，无法验证手机姿态。
-    if (beta === undefined && gamma === undefined) return { target: wrap(angle - alpha), score: .4 };
+  function projectedTop(beta, gamma, angle) {
     if (!finite(beta) || !finite(gamma) || abs(beta) > 180 || abs(gamma) > 90) return null;
     const b = beta * rad, g = gamma * rad, a = angle * rad;
     const up = Math.cos(b) * Math.cos(g);
@@ -23,7 +20,15 @@
     // 先做 Y、X 旋转并投影到水平面。Z 轴的 alpha 与罗盘正方向相反。
     const x = Math.sin(a) * Math.cos(g);
     const y = Math.sin(a) * Math.sin(b) * Math.sin(g) + Math.cos(a) * Math.cos(b);
-    return { target: wrap(Math.atan2(x, y) / rad - alpha), score: .75 * min(1, (up - .15) / .35) };
+    return { offset: Math.atan2(x, y) / rad, weight: min(1, (up - .15) / .35) };
+  }
+
+  function absoluteDirection({ alpha, beta, gamma }, angle) {
+    if (!finite(alpha) || alpha < 0 || alpha >= 360) return null;
+    // 旧接口只有 alpha 时保留低权重估计，无法验证手机姿态。
+    if (beta === undefined && gamma === undefined) return { target: wrap(angle - alpha), score: .4 };
+    const top = projectedTop(beta, gamma, angle);
+    return top && { target: wrap(top.offset - alpha), score: .75 * top.weight };
   }
 
   function create() {
@@ -32,8 +37,47 @@
     let rotation, rapid, intensity, swinging, vertical, level, third, fourth, drift, bias;
     let high, peakAt, riseAt, lastPeak, period, steady;
     let stride = .68;
+    let gyroAt, gyroSince, turnBudget, lastNonzero, reference, quietSince;
+
+    function clearTurn() {
+      gyroAt = gyroSince = lastNonzero = reference = null;
+      turnBudget = 0;
+    }
+    // Only use a continuous, responsive gyroscope as a cross-check. Absolute
+    // three-axis speed bounds the turn without depending on axis conventions.
+    // Never integrate it into a position, a compass zero or a long-lived yaw.
+    function noteTurn(spin, speed, now) {
+      if (!spin || ![spin.alpha, spin.beta, spin.gamma].every(finite)) {
+        if (gyroAt !== null) clearTurn();
+        return;
+      }
+      if (gyroAt === null || now < gyroAt || now - gyroAt > 130) {
+        clearTurn();
+        gyroSince = now;
+      } else turnBudget += speed * (now - gyroAt) / 1000;
+      if (speed > .25) lastNonzero = now;
+      gyroAt = now;
+    }
+    function inconsistentTurn(target, now, angle) {
+      if (gyroAt === null || now < gyroAt || now - gyroAt > 130 || now - gyroSince < 300 ||
+          lastNonzero === null || now - lastNonzero > 2000 || angle !== screen) {
+        reference = null;
+        return false;
+      }
+      // Give the next location refresh a chance to corroborate the change.
+      if (reference && now >= reference.at && now - reference.at < 3500) {
+        const change = abs(delta(target, reference.target));
+        if (change > 45 && change > 22 + 1.8 * turnBudget) return true;
+      }
+      // The two event streams can be offset by a few frames.
+      turnBudget = reference ? turnBudget * exp(-max(0, now-reference.at) / 180) : 0;
+      reference = {target, at:now};
+      return false;
+    }
 
     function stop() {
+      clearTurn();
+      quietSince = null;
       source = axis = null;
       xPower = yPower = zPower = activity = high = period = 0;
       rotation = rapid = intensity = vertical = third = fourth = drift = bias = 0;
@@ -43,6 +87,7 @@
     }
 
     function clearHeading() {
+      reference = null;
       pending = absolute = bearing = readingAt = null;
       quality = 0;
     }
@@ -65,10 +110,18 @@
         if (compass < 0 || compass > 360 ||
             (accuracy != null && (!finite(accuracy) || accuracy < 0 || accuracy > 50))) return clearHeading();
         absolute = null;
-        target = wrap(compass + rotation);
         score = finite(accuracy) ? min(.95, 1 - accuracy / 55) : .4;
-        const tilt = rotation % 180 ? event.gamma : event.beta;
-        if (finite(tilt)) score *= min(1, max(0, (85 - abs(tilt)) / 25));
+        // Horizontal projection matters on a tilted phone in landscape.
+        if (event.beta != null && event.gamma != null) {
+          const top = projectedTop(event.beta, event.gamma, rotation);
+          if (!top) return clearHeading();
+          target = wrap(compass + top.offset);
+          score *= top.weight;
+        } else {
+          target = wrap(compass + rotation);
+          const tilt = rotation % 180 ? event.gamma : event.beta;
+          if (finite(tilt)) score *= min(1, max(0, (85 - abs(tilt)) / 25));
+        }
       } else {
         // Android 可同时派发相对和绝对事件。相对事件不能覆盖或续期绝对读数。
         if (event?.absolute !== true) {
@@ -90,8 +143,14 @@
         }
         if (!absolute || absolute.count < 4) score = min(score, .4);
       }
+      if (inconsistentTurn(target, now, rotation)) {
+        quality = min(quality,.12);
+        absolute = pending = null;
+        return;
+      }
       if (bearing == null || dt < 0 || dt > 1200 || rotation !== screen) {
-        if (screen != null && rotation !== screen) stop();
+        // The accelerometer axes did not change when the display rotated.
+        // Keep gait and phone swing evidence through a screen change.
         screen = rotation;
         bearing = target;
         quality = score;
@@ -120,6 +179,12 @@
       // 放在裤袋里随腿摆动时，稳定的罗盘读数也不能代表行进方向。
       const stable = swinging ? .15 : max(.15, min(1, (75 - rotation) / 45, (level - .1) / .4));
       return { heading: bearing, confidence: quality * stable * min(1, (2000 - age) / 1400) };
+    }
+    // Absence of steps alone is not evidence of a stop. Require recent,
+    // continuous gravity measurements with very little motion.
+    function still(now) {
+      return quietSince !== null && now >= sampleAt && now-sampleAt <= 200 &&
+        now-quietSince >= 2200 && intensity < .12;
     }
 
     // 只给出线性加速度时，保留主振动轴的符号，直接取模会把一次起伏算成两步。
@@ -183,6 +248,7 @@
       // 裤袋里的手机会随腿摆动，短暂的大角速度和冲击不能打断整段步频。
       // 用最近一段时间的角速度与快速转动占比区分摆动和持续猛转。
       const speed = spin ? hypot(component(spin.alpha), component(spin.beta), component(spin.gamma)) : 0;
+      noteTurn(spin, speed, now);
       const k = gain(sampleAt == null ? 20 : dt, 430);
       rotation += k * (min(300, speed) - rotation);
       rapid += k * ((speed > 155 ? 1 : 0) - rapid);
@@ -190,6 +256,8 @@
       let signal;
       if (gravity) {
         signal = hypot(total.x, total.y, total.z) - 9.80665;
+        if (abs(signal)>.26 || speed>18 || (linear && hypot(a.x,a.y,a.z)>.42)) quietSince=null;
+        else if (quietSince===null) quietSince=now;
         // iOS 通常同时给出两组向量，可在重力轴上投影，排除手机的左右晃动。
         if (linear) {
           const x = total.x - a.x, y = total.y - a.y, z = total.z - a.z;
@@ -248,7 +316,7 @@
       }
       return null;
     }
-    return { motion, orientation, heading, calibrate, reset };
+    return { motion, orientation, heading, still, calibrate, clearHeading, reset };
   }
 
   window.CPMotion = { create };

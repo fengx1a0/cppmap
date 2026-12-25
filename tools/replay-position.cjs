@@ -8,7 +8,7 @@ const { parseArgs } = require('node:util');
 const start = Date.parse('2026-12-26T11:00:00+08:00');
 let now = start;
 const window = {};
-for (const name of ['geo', 'floor', 'map', 'motion', 'tracker']) {
+for (const name of ['geo', 'floor', 'map', 'motion', 'tracker', 'direction']) {
   Function('window', 'Date', readFileSync(join(__dirname, '..', name + '.js'), 'utf8'))(
     window, { now: () => now });
 }
@@ -97,6 +97,7 @@ function run(options, seed) {
   const noise = makeNoise(seed, noise95, correlation);
   const tracker = CPTracker.create(M, K, geo);
   const detector = CPMotion.create();
+  const bearings = window.CPDirection.create(geo, M.nav);
   const s = tracker.state;
   tracker.useRoute(route, now);
   if (manual && !tracker.manual(route.from, now)) throw Error('起点校准失败');
@@ -117,19 +118,22 @@ function run(options, seed) {
     if (drift && !noFixes && !inGap) {
       raw = p.map((v, i) => v + bias[i] + drift[i]);
       const [latitude, longitude] = geo.unproject(...raw);
-      accepted = tracker.fix({ timestamp: now, coords: { latitude, longitude, accuracy,
-        speed: moving ? speed : 0, heading: moving ? geo.toTrue(direction) : null } }, now);
+      const measurement = { timestamp: now, coords: { latitude, longitude, accuracy,
+        speed: moving ? speed : 0, heading: moving ? geo.toTrue(direction) : null } };
+      accepted = tracker.fix(measurement, now, detector.still(now));
       fresh = accepted && s.lastFix?.at === now;
       if (accepted) {
+        bearings.fix(measurement, now, detector.heading(now), detector.still(now));
         const value = tracker.takeStride();
         if (value) detector.calibrate(value);
-      }
+      } else if (s.reason) bearings.reset();
     }
     const arrivedByFix = s.arrived;
     if (checkDoors) {
       const index = route.stops.findIndex(q => q.kind === 'door' && lastD < q.d && q.d <= d);
       if (index >= 0) {
         if (!tracker.atDoor(index, now)) throw Error('门号校准失败');
+        bearings.reset(); detector.reset();
         corrections++;
       }
     }
@@ -142,7 +146,7 @@ function run(options, seed) {
       accelerationIncludingGravity: { x: 0, y: 0, z: 9.80665 + z } }, now);
     if (step && s.running) {
       steps++;
-      tracker.step(step);
+      tracker.step(bearings.correctStep(step));
     }
     if (s.near) nearMax = Math.max(nearMax || 0, targetDistance);
     if (s.arrived) {
@@ -205,4 +209,4 @@ if (require.main === module) {
   const output = { synthetic: true, start, cadence, frameMs, scenarios: replay(values.trace) };
   console.log(JSON.stringify(output, (_, x) => typeof x === 'number' ? +x.toFixed(3) : x, 2));
 }
-module.exports = { replay };
+module.exports = { replay, pose, makeNoise };

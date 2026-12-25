@@ -574,3 +574,116 @@ test('手动校准后明显偏离的系统点不立即覆盖，近点或保护�
     near(t.state.progress,mode==='near'?7:100);
   }
 });
+
+test('连续步伐与单次逆向或横向定位冲突时保留进度、路线及可信缓存', () => {
+  for (const [p, accuracy, speed] of [
+    [[10, 0], 12, 0], [[10, 0], 12, 1.2], [[23.5, 14], 12, null], [[23.5, 9], 3, 1]
+  ]) {
+    const r = path([0, 0], [100, 0]), t = begin(r);
+    assert.ok(fix(t, [20, 0]));
+    const original = structuredClone(t.state.lastFix);
+    for (let i = 0; i < 5; i++) assert.ok(walk(t));
+    const at = t.state.measuredAt;
+    assert.equal(t.fix(reading(p, accuracy, now += 400, { speed }), now), false);
+    assert.equal(t.state.source, 'steps');
+    assert.equal(t.state.reason, 'jump');
+    assert.equal(t.state.measuredAt, at);
+    assert.equal(t.state.route, r);
+    assert.deepEqual(t.state.lastFix, original);
+    near(t.state.progress, 23.5);
+    assert.ok(walk(t));
+    assert.ok(fix(t, [24.2, 0], 200));
+    near(t.state.progress, 24.2);
+    assert.equal(t.state.reason, '');
+    assert.equal(t.state.route, r);
+  }
+});
+
+test('连续一致的准确读数可纠正前进方向或切换通道，近乎同时的回调不能自证', () => {
+  for (const p of [[12, 0], [24, 14]]) {
+    const r = path([0, 0], [100, 0]), t = begin(r);
+    assert.ok(fix(t, [20, 0]));
+    for (let i = 0; i < 5; i++) assert.ok(walk(t));
+    assert.equal(fix(t, p, 200), false);
+    assert.equal(fix(t, p, 50), false);
+    assert.ok(walk(t));
+    assert.ok(fix(t, p, 700));
+    atPoint(t.state.p, p);
+    atPoint(t.state.lastFix.p, p);
+    assert.equal(t.state.source, 'gps');
+    assert.equal(t.state.route.to, r.to);
+    assert.equal(t.state.route === r, p[1] === 0);
+    checkRoute(t.state.route);
+  }
+});
+
+test('连续步伐中的小幅逆向噪声受到限制，频繁定位也能识别真实掉头', () => {
+  const t = begin(path([0, 0], [100, 0]));
+  assert.ok(fix(t, [20, 0]));
+  for (let i = 0; i < 5; i++) assert.ok(walk(t));
+  assert.ok(t.fix(reading([21.5, 0], 12, now += 200, { speed: 0 }), now));
+  assert.ok(t.state.progress >= 23.25 && t.state.progress <= 23.5);
+  const startD = t.state.progress;
+  for (let i = 0; i < 2; i++) {
+    assert.equal(walk(t, 270), false);
+    assert.ok(fix(t, [startD, 0], 350));
+  }
+  assert.ok(walk(t, 270));
+  near(t.state.progress, startD - .7);
+  assert.equal(t.state.reason, 'reverse');
+  assert.ok(walk(t, 270));
+  assert.equal(fix(t, [startD + 8, 0], 200, 12), false);
+  near(t.state.progress, startD - 1.4);
+});
+
+test('转弯附近允许步行估算与实际转向有几米差距，正反向均只计实走步长', () => {
+  // 4.1 馆这段双向通道在距起点 213.38 米处转弯。
+  const r = N.route('hub', '肆A26');
+  for (const [d, heading, sign] of [[210, 225, 1], [217, 115, -1]]) {
+    const t = begin(r);
+    assert.ok(t.manual(point(T.along(r, d)), now));
+    for (let i = 0; i < 10; i++) {
+      const moved = walk(t, heading);
+      assert.equal(moved, sign > 0 || i >= 2);
+      near(t.state.progress, d + sign * .7 * (sign > 0 ? i + 1 : Math.max(0, i - 1)));
+      atPoint(t.state.p, T.along(r, t.state.progress));
+    }
+    assert.equal(t.state.paused, false);
+    assert.equal(t.state.lastFix, null);
+  }
+});
+
+test('转向容差不能绕过 7.1 馆 01 门的出馆限制', () => {
+  const r = N.route('normal', '捌A01'), t = begin(r);
+  assert.ok(t.manual(point(T.along(r, 27)), now));
+  for (let i = 0; i < 10; i++) assert.ok(walk(t, 90));
+  near(t.state.progress, 34);
+  for (let i = 0; i < 10; i++) {
+    walk(t, 186);
+    assert.equal(N.inSeven(t.state.p), false);
+  }
+  assert.equal(t.state.paused, true);
+  assert.equal(t.state.reason, 'restricted');
+});
+
+test('晚到的旧坐标不能覆盖较新的步伐，持续弱定位不能反复证实同一误差', () => {
+  const r = path([0, 0], [100, 0]), t = begin(r);
+  assert.ok(fix(t, [20, 0]));
+  const saved = structuredClone(t.state.lastFix);
+  for (let i = 0; i < 6; i++) assert.ok(walk(t));
+  const measured = t.state.measuredAt;
+  assert.equal(t.fix(reading([21, 0], 3, now - 2000), now), false);
+  assert.equal(t.state.measuredAt, measured);
+  for (let i = 0; i < 5; i++) {
+    for (let j = 0; j < 5; j++) assert.ok(walk(t));
+    assert.equal(fix(t, [16, 0], 100, 18), false);
+    assert.equal(t.state.route, r);
+    assert.deepEqual(t.state.lastFix, saved);
+    assert.equal(t.state.source, 'steps');
+  }
+  near(t.state.progress, 41.7);
+  assert.ok(t.state.lost);
+  assert.ok(fix(t, [42, 0], 800));
+  near(t.state.progress, 42);
+  assert.equal(t.state.lost, false);
+});

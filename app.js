@@ -113,6 +113,7 @@ const pi=Math.PI,clamp=(n,l,h)=>Math.max(l,Math.min(h,n)),lerp=(a,b,k)=>a+(b-a)*
 function reduceAngle(n){return Math.atan2(Math.sin(n),Math.cos(n))}
 const v=new M.MapView(0,0,.98,0);
 let loaded=false,frame=0,tween=null,labels=[],history=[],wantFit=true,dragging=false,normalDpr=1,tt=0;
+let markerFrame=false,patch=null;
 let bounds={top:0,bottom:0,left:0,right:0};
 const s={mode:'home',tab:'halls',sel:null,query:'',choosing:'',filter:'entry',sealHall:0,expoHall:0,searchHall:0,searchKind:'',wcGender:'',wcAccess:false,featured:null,fav:[],from:null,to:null,route:null,originStatus:'',preference:0,mobile:false,open:false,page:1,fold:false,sheetHeight:0,wishHall:-1,done:Object.create(null),notes:Object.create(null),cpp:Object.create(null)};
 function notify(msg){
@@ -145,7 +146,7 @@ function centerMarker(animate,forceZoom){
  followed=true;
 }
 function locationControls(){
- const key=$('locate'),out=$('locateReadout');
+ const key=$('locate'),out=$('locateReadout'),label=$('locationText'),direction=$('navCompass');
  const active=loc.on&&!loc.guiding;
  const folded=s.fold||panel.classList.contains('gripOnly');
  key.hidden=!loc.mobile||!loc.secure||loc.geoMissing||loc.guiding||loc.arrival||s.mode!=='home'||(s.open&&!active);
@@ -154,11 +155,15 @@ function locationControls(){
  key.setAttribute('aria-label',active?'停止定位':'定位到我的位置');
  body.classList.toggle('locating',active);
  out.hidden=!active&&!(loc.guiding&&folded);
+ direction.hidden=!active||!loc.canOrient||!loc.track?.p||loc.track.paused;
  if(!out.hidden){
-  const place=loc.track.p&&!loc.track.paused?M.nav.location(...loc.track.p)+' · ':'';
-  const message=loc.guiding?'正在导航 · '+navUi.summary(loc):
-    (loc.waiting&&!loc.track.p?'定位中，仅本机使用':place+navUi.summary(loc))+' · 停止定位';
-  if(out.textContent!==message)out.textContent=message;
+  if(!direction.hidden){
+   direction.setAttribute('aria-pressed',String(loc.compass==='on'));
+   const text={off:'看朝向',asking:'取消',denied:'重试',on:'关闭朝向'}[loc.compass];
+   if(direction.textContent!==text)direction.textContent=text;
+  }
+  const message=navUi.readout(loc);
+  if(label.textContent!==message)label.textContent=message;
  }
 }
 function locationUpdate(change){
@@ -209,7 +214,7 @@ function locationUpdate(change){
     centerMarker(!followed,!followed);
   }
  }
- invalidate();
+ invalidate(change==='heading');
 }
 function stopFollowing(){
  if(loc.on)loc.follow=false;
@@ -349,6 +354,7 @@ function bindSheet(grip,pt){
 function layout(){
  const resized=M.screen.sync();
  if(resized){
+  if(locating.screenChanged()&&loc.guiding)navUi.update(s);
   touches=Object.create(null);gesture=null;dragging=false;overlay.classList.remove('panning','hot');
  }
  bounds=M.screen.insets();
@@ -414,16 +420,24 @@ function fullK(){
  return Math.max(.15,Math.min((v.vw-(s.mobile?12:28))/724,(v.vh-(s.mobile?20:24))/723));
 }
 function resize(){
+ const oldW=v.vw,oldH=v.vh;
  layout();if(!accessBox.hidden)accessFit();
  if(s.mode==='search'||s.mode==='wishEdit'){invalidate();return}
 
+ // A delayed keyboard dismissal can arrive after a compass tap or a pinch.
+ // Do not undo the chosen angle or zoom when the map area did not change.
+ if(loc.on&&oldW===v.vw&&oldH===v.vh){invalidate();return}
  if(loc.on&&loc.follow&&loc.track?.p)centerMarker(false,false);
  else if(wantFit)overview(false);
  else if(s.mode==='plan'&&s.route)frameRoute(false);
  else if(s.mode==='detail'&&s.sel&&!dragging)focus(s.sel,false);
  else{v.k=clamp(v.k,fullK()*.67,77);v.rescale();invalidate()}
 }
-function invalidate(){if(loaded&&!document.hidden&&!frame)frame=requestAnimationFrame(paint)}
+function invalidate(markerOnly=false){
+ if(!loaded||document.hidden)return;
+ if(!frame){markerFrame=markerOnly===true;frame=requestAnimationFrame(paint)}
+ else if(markerOnly!==true)markerFrame=false;
+}
 function setView(x,y,k,r,anim){
  var kk=clamp(k,.17,77),rate=reduceAngle(r-v.r);
  if(!anim||!loaded||matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -489,13 +503,41 @@ function stat(){
  n.forEach(function(f){if(f*v.k<=(s.mobile?70:90))m=f});
  $('scale').firstElementChild.textContent=m+' m';$('scale').lastElementChild.style.width=Math.round(m*v.k)+'px'
 }
+// Compass updates can arrive much faster than footsteps. Keep just the
+// background under the arrow so a turn need not redraw the venue and labels.
+function saveMarkerArea(){
+ const t=loc.track;
+ if(!loc.on||!loc.orientation||!t?.p||t.paused||tween||!v.visible(t.p,28)){
+  patch=null;return;
+ }
+ const [x,y]=v.at(t.p),size=Math.ceil(64*normalDpr);
+ if(!patch||patch.tile.width!==size){
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=size;
+  const background=tile.getContext('2d');
+  if(!background){patch=null;return}
+  patch={tile,background};
+ }
+ const l=patch.x=Math.round(normalDpr*x-size/2),u=patch.y=Math.round(normalDpr*y-size/2);
+ patch.background.clearRect(0,0,size,size);
+ patch.background.drawImage(overlay,l,u,size,size,0,0,size,size);
+}
 function paint(ts){
  frame=0;if(document.hidden||!loaded)return;
+ if(markerFrame&&patch&&!tween){
+  const {x,y,tile}=patch;
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  ctx.beginPath();ctx.rect(x,y,tile.width,tile.height);ctx.clip();
+  ctx.clearRect(x,y,tile.width,tile.height);ctx.drawImage(tile,x,y);
+  ctx.setTransform(normalDpr,0,0,normalDpr,0,0);
+  navUi.draw(ctx,v,loc,s);ctx.restore();return;
+ }
  if(tween)animate(ts);
  ctx.setTransform(normalDpr,0,0,normalDpr,0,0);ctx.clearRect(0,0,v.w,v.h);
  M.plane(ctx,v);
  labels=M.decorate(ctx,v,s);
- navUi.draw(ctx,v,loc);stat();
+ saveMarkerArea();
+ navUi.draw(ctx,v,loc,s);stat();
  if(tween)invalidate()
 }
 function render(keep){
@@ -835,6 +877,7 @@ function onClick(act,id){
   else locating.stop({forget:true});
   break;
  case 'navStart':startGuidance();break;
+ case 'navCompass':locating.toggleCompass();break;
  case 'navSystem':
   s.systemOpen=!(s.systemOpen??!loc.mobile);
   if(s.systemOpen)s.sheetHeight=0;
@@ -897,7 +940,7 @@ function onClick(act,id){
  case 'fold':s.fold=!s.fold;layout();if(wantFit)overview(false);invalidate();break;
  case 'grip':toggleSheet();break;
  case 'north':
-  stopTween();setView(v.x,v.y,v.k,-north,true);break;
+  wantFit=false;setView(v.x,v.y,v.k,-north,true);break;
  case 'plus':case 'minus':zoom(act==='plus'?1.48:1/1.48,v.cx,v.cy);break;
  }
 }
@@ -1060,7 +1103,7 @@ function bind(){
    else resize();
   });
  }
- document.addEventListener('focusin',schedule);
+ document.addEventListener('focusin',e=>{if(e.target.matches('input,textarea'))schedule()});
  document.addEventListener('focusout',e=>{
   if(!e.target.matches('input,textarea'))return;
   M.screen.lock();clearTimeout(releaseTimer);
@@ -1079,6 +1122,7 @@ function bind(){
  window.addEventListener('pageshow',()=>{if(loaded){refreshWest();schedule()}});
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
+   patch=null;
    if(frame)cancelAnimationFrame(frame);
    frame=0;touches=Object.create(null);gesture=null;dragging=false;
   }else if(loaded){refreshWest();schedule();invalidate()}

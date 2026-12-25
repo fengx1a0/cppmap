@@ -12,7 +12,7 @@ const { MapCP: map, HallKit: halls } = floor;
 map.nav.init();
 // This real route follows y = 0, so x is also the travelled distance in metres.
 const route = map.nav.route('hub', 'east');
-const scripts = ['geo', 'motion', 'tracker', 'location', 'navigation-ui'].map(name => new Script(read(name), { filename: name + '.js' }));
+const scripts = ['geo', 'motion', 'tracker', 'direction', 'location', 'navigation-ui'].map(name => new Script(read(name), { filename: name + '.js' }));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
 const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0 Mobile Safari/537.36';
@@ -1331,5 +1331,68 @@ test('只提供单次位置的浏览器可在前台定时定位，等待授权�
   requests[4].fail({code:1});p.win.emit('online');p.advance(12000);
   assert.equal(requests.length,5);
   assert(p.view.denied);assert(!p.view.track.p);
+  p.loc.stop();p.resources(0);
+});
+
+test('首页罗盘单独授权，取消和切后台能清掉箭头，停止后迟到的许可也不能重启',async t=>{
+  let grant;
+  const p=phone(t,{permission:()=>new Promise(resolve=>{grant=resolve})});
+  p.loc.begin();p.fix(0);
+  assert.equal(p.view.compass,'off');
+  p.loc.toggleCompass();assert.equal(p.view.compass,'asking');p.loc.toggleCompass();
+  grant('granted');await flush();p.resources(1,0,0);
+  p.loc.toggleCompass();grant('denied');await flush();
+  assert.equal(p.view.compass,'denied');p.resources(1,0,0);
+  p.loc.toggleCompass();grant('granted');await flush();p.resources(1,0,1);
+  p.win.emit('deviceorientation',{webkitCompassHeading:55,webkitCompassAccuracy:3});
+  assert.equal(p.view.track.headingSource,'compass');
+  p.hide(true);p.resources(0);p.advance(4000);p.hide(false);p.resources(1,0,1);
+  assert.equal(p.view.track.heading,null);
+  p.loc.toggleCompass();p.resources(1,0,0);
+  p.loc.toggleCompass();p.loc.stop();grant('granted');await flush();p.resources(0);
+  assert(!p.view.on && !p.view.orientation);
+  assert.deepEqual(new Set(p.prompts),new Set(['orientation']));
+});
+test('旧回调、粗定位和不合理速度不产生行进箭头，按地标校准和挂起不残留旧航向',async t=>{
+  const p=phone(t);
+  p.loc.begin(route);await flush();
+  const fix=(accuracy=4,speed=1,lag=0)=>{
+    const value=p.position(5,accuracy,p.now()-lag);
+    Object.assign(value.coords,{speed,heading:55});
+    p.watches.at(-1).success(value);
+  };
+  p.advance(8300);fix(4,1,8000);assert.equal(p.view.track.heading,null);
+  p.advance(500);fix(4,55);assert.equal(p.view.track.heading,null);
+  p.advance(500);fix();assert.equal(p.view.track.headingSource,'course');
+  p.advance(500);fix(30);assert.equal(p.view.track.heading,null);
+  p.advance(500);fix();assert.equal(p.view.track.headingSource,'course');
+  assert(p.loc.confirmOrigin(map.hub));assert.equal(p.view.track.heading,null);
+  p.advance(1000);fix();assert.equal(p.view.track.headingSource,'course');
+  p.hide(true);p.advance(4500);p.hide(false);assert.equal(p.view.track.heading,null);
+  p.advance(2000);p.fix(8);assert.equal(p.view.track.heading,null);
+  p.loc.stop();p.resources(0);
+});
+
+test('系统没有速度时，连续静止的重力样本抑制漂移，真实步行和明确速度能恢复',async t=>{
+  const p=phone(t);
+  p.loc.begin(route);await flush();p.fix(0);
+  const still=()=>{
+    for(let i=0;i<150;i++){
+      p.advance(20);
+      p.win.emit('devicemotion',{accelerationIncludingGravity:{x:0,y:0,z:9.80665+.02*Math.sin(i)}});
+    }
+  };
+  still();p.fix(0,6);
+  for(const x of [4,8,7]){
+    still();p.fix(x,6);
+    assert.equal(p.view.track.headingSource,null);
+    assert(p.view.track.progress<.01,'stationary phone appeared to walk');
+  }
+  still();const moving=p.position(7,5);
+  Object.assign(moving.coords,{speed:1.4,heading:58.86});
+  p.watches.at(-1).success(moving);
+  assert.equal(p.view.track.headingSource,'course');
+  assert(Math.abs(p.view.track.progress-7)<.01);
+  p.walk();assert(p.view.track.progress>9);
   p.loc.stop();p.resources(0);
 });

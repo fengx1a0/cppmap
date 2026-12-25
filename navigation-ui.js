@@ -89,7 +89,17 @@
     const label=sourceText(state);
     if(!t?.p||state.arrival)return label;
     const basis=includeBasis&&estimating(state)?(t.uncertain?' · 手机步数':' · 手机步数和朝向'):'';
-    return label+basis+' · 约 '+Math.ceil(t.radius)+' 米范围';
+    const direction=directionLabel(state);
+    return label+basis+' · 约 '+Math.ceil(t.radius)+' 米范围'+(direction?' · '+direction:'');
+  }
+  function readout(loc){
+    const t=loc.track;
+    if(loc.guiding)return '正在导航 · '+summary(loc);
+    if(!t.p||t.paused)return (loc.waiting&&!t.p?'定位中，仅本机使用':sourceText(loc))+' · 停止定位';
+    const place=W.MapCP.nav.location(...t.p);
+    const status=loc.compass==='denied'?'朝向未授权':loc.compass==='on'?'等待朝向':'';
+    const info=t.source==='gps'&&loc.hasSignal?(directionLabel(loc)||status):'';
+    return place+' · 约'+Math.ceil(t.radius)+'米\n'+(info||sourceText(loc))+' · 停止定位';
   }
   function panel(s,btn){
     const loc=s.loc;
@@ -149,28 +159,72 @@
     });
   }
 
-  // The blue ring combines the map alignment allowance and device accuracy.
-  // A heading is drawn only if an actual bearing is available.
-  function draw(c,v,loc){
-    const t=loc.track;
-    if(!loc.on||!t?.p||!v.visible(t.p,100))return;
-    const [x,y]=v.at(t.p);
-    const uncertain=t.paused||t.lost||!loc.hasSignal||t.source==='manual';
-    const color=uncertain?'#bd691e':'#0679d9';
+  // Only a route hint may use the planned path as its source. In particular
+  // this value never enters the tracker, even when no compass is available.
+  function ahead(route,progress) {
+    if(!route||!Number.isFinite(progress)||route.dist-progress<1.3)return null;
+    const from=W.CPTracker.along(route,progress);
+    for(const offset of [2.5,1,.5]){
+      const to=W.CPTracker.along(route,Math.min(route.dist,progress+offset));
+      const dx=to[0]-from[0],dy=to[1]-from[1];
+      if(Math.hypot(dx,dy)>.2)return (Math.atan2(dx,-dy)*180/Math.PI+360)%360;
+    }
+    return null;
+  }
+  function marker(s) {
+    const loc=s.loc,t=loc?.track;
+    if(loc?.arrival||s.calibrating)return null;
+    if(loc?.on){
+      if(!t?.p)return null;
+      const point=t.p,uncertain=!!(t.paused||t.lost||!loc.hasSignal||t.source==='manual');
+      if(!t.paused&&Number.isFinite(t.heading))
+        return {point,kind:t.headingSource==='course'?'course':'compass',angle:t.heading,uncertain};
+      const angle=!t.paused&&loc.guiding?ahead(t.route,t.progress):null;
+      return {point,kind:angle===null?'fixed':'route',angle,uncertain};
+    }
+    if(s.mode==='plan'&&s.from?.k==='position'&&s.route?.from===s.from){
+      const angle=ahead(s.route,0);
+      if(angle!==null)return {point:s.route.points[0],kind:'route',angle,uncertain:false,planned:true};
+    }
+    return null;
+  }
+  function directionLabel(loc){
+    const m=marker({loc});
+    if(!m)return '';
+    return {course:'行进方向',compass:'手机朝向',route:'空心箭头指路',fixed:''}[m.kind];
+  }
+  function draw(c,v,loc,s={loc}){
+    const m=marker(s);
+    if(!m||!v.visible(m.point,100))return;
+    const [x,y]=v.at(m.point),{uncertain,kind,angle}=m;
+    const color=uncertain?'#d37616':'#0b80ef',dark=uncertain?'#a54b0d':'#0756b6';
     c.save();c.translate(x,y);
-    c.beginPath();c.arc(0,0,Math.max(12,t.radius*v.k),0,Math.PI*2);
-    c.fillStyle=uncertain?'rgba(255,176,55,.10)':'rgba(13,127,245,.085)';
-    c.strokeStyle=uncertain?'rgba(188,105,31,.55)':'rgba(13,127,245,.35)';
-    c.lineWidth=1.3;if(uncertain)c.setLineDash([4,4]);c.fill();c.stroke();c.setLineDash([]);
-    c.strokeStyle='#fff';c.lineWidth=3;c.fillStyle=color;
-    c.shadowColor='rgba(16,60,90,.28)';c.shadowBlur=5;c.shadowOffsetY=2;
-    c.beginPath();
-    if(Number.isFinite(t.heading)&&!t.paused){
-      c.rotate(t.heading*Math.PI/180+v.r);
-      c.moveTo(0,-16);c.lineTo(10,11);c.lineTo(0,7);c.lineTo(-10,11);c.closePath();
-    }else c.arc(0,0,8.5,0,Math.PI*2);
-    c.lineJoin='round';c.fill();c.stroke();c.restore();
+    if(!m.planned){
+      c.beginPath();c.arc(0,0,Math.max(12,loc.track.radius*v.k),0,Math.PI*2);
+      c.fillStyle=uncertain?'rgba(255,176,55,.10)':'rgba(13,127,245,.085)';
+      c.strokeStyle=uncertain?'rgba(188,105,31,.55)':'rgba(13,127,245,.35)';
+      c.lineWidth=1.3;if(uncertain)c.setLineDash([4,4]);c.fill();c.stroke();c.setLineDash([]);
+    }
+    c.lineJoin='round';c.fillStyle=color;c.strokeStyle='#fff';c.lineWidth=3;
+    c.shadowColor='rgba(16,60,90,.30)';c.shadowBlur=5;c.shadowOffsetY=2;
+    if(kind==='fixed'){
+      c.beginPath();c.arc(0,0,8.5,0,Math.PI*2);c.fill();c.stroke();
+    }else{
+      c.rotate(angle*Math.PI/180+v.r);
+      if(m.planned)c.scale(.86,.86);
+      // A white keyline separates the arrow from the route in both modes.
+      c.beginPath();c.moveTo(0,-18);c.lineTo(13,13);c.lineTo(0,8);c.lineTo(-13,13);c.closePath();
+      c.lineWidth=kind==='route'?7:5;c.stroke();
+      c.shadowColor='transparent';c.fillStyle=kind==='route'?'#fff':color;c.fill();
+      if(kind==='route'){
+        c.strokeStyle=color;c.lineWidth=3.3;c.stroke();
+      }else{
+        c.beginPath();c.moveTo(0,-18);c.lineTo(13,13);c.lineTo(0,8);c.closePath();
+        c.fillStyle=dark;c.fill();
+      }
+    }
+    c.restore();
   }
 
-  W.CPNavUI={panel,footer,update,summary,currentText,draw,systemButton,systemPicker,systemLabel};
+  W.CPNavUI={panel,footer,update,summary,currentText,readout,draw,marker,systemButton,systemPicker,systemLabel};
 })(window);

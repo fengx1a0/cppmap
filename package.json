@@ -1,6 +1,6 @@
 {
   "name": "aislemap",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "逛展地图 · Mobile exhibition floor map with offline walking directions and local-first wish lists",
   "repository": {
@@ -32,6 +32,8 @@
     "test:position": "node tools/replay-position.cjs",
     "test:venue": "node tools/venue-evaluation.cjs",
     "compare:field": "node tools/compare-field.cjs",
+    "test:arrow": "node tests/arrow.cjs",
+    "test:heading": "node tools/replay-heading.cjs",
     "test:origin": "node tests/current-origin.cjs"
   },
   "devDependencies": {

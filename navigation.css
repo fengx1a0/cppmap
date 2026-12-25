@@ -6,7 +6,10 @@
 #app.phone.opened.locating #locate{margin-top:0}
 #app #tools .finding[aria-pressed=true]{display:flex}
 #app.landscape #tools #locate{width:39px;height:37px;margin-top:6px}
-#locateReadout{position:absolute;bottom:calc(var(--lift) + var(--bottom) + 22px);left:50%;transform:translateX(-50%);z-index:4;padding:9px 12px;border-radius:12px;color:#17506f;background:#fff;font-size:12px;line-height:1.5;max-width:65%;box-shadow:0 2px 12px #183c521a}
+#locateReadout{position:absolute;bottom:calc(var(--lift) + var(--bottom) + 22px);left:50%;transform:translateX(-50%);z-index:4;display:flex;gap:5px;align-items:center;padding:4px 5px;border-radius:12px;color:#17506f;background:#fff;font-size:12px;line-height:1.5;max-width:65%;box-shadow:0 2px 12px #183c521a}
+#locationText{min-width:0;min-height:33px;flex:1 1 auto;padding:3px 4px;line-height:1.4;white-space:pre-line;text-wrap:balance}
+#navCompass{min-height:35px;max-width:68px;padding:0 9px;background:#e7f4ff;color:#075ca4;font-weight:650}
+#navCompass[aria-pressed=true]{background:var(--soft);color:var(--ink)}
 #app.landscape #locateReadout{left:calc(50% + var(--offset)/2);max-width:40%;bottom:calc(var(--bottom) + 12px)}
 #app.clean #locateReadout,#app.opened #locateReadout,#app.locating #scale{display:none}
 #app .navBox{border-radius:12px;margin:6px 3px;padding:9px 11px;color:#144f67;background:#e9f4f7}

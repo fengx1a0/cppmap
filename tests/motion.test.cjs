@@ -329,3 +329,85 @@ test('计步时附带当前朝向，可信定位校准逐步生效，每个实�
   assert.ok(adjusted > initial.meters && adjusted < .85);
   assert.equal(simulate(create(), 5, walking).at(-1).meters, initial.meters);
 });
+
+test('Safari 与标准绝对角使用相同的横屏投影，双轴倾斜时拒绝朝下的手机', () => {
+  for (const angle of [0,90,-90,180]) {
+    const safari=create(), android=create();
+    for (let now=0;now<=1000;now+=100) {
+      safari.orientation({...compass(30,4),beta:30,gamma:45},now,angle);
+      android.orientation(absolute(330,30,45),now,angle);
+    }
+    const a=safari.heading(1000), b=android.heading(1000);
+    assert(a.confidence>=.52 && b.confidence>=.52);
+    assert(Math.abs(a.heading-b.heading)<.001);
+    for(const beta of [120,90,-100,NaN]){
+      safari.orientation({...compass(30,4),beta,gamma:4},1100,angle);
+      assert.deepEqual(safari.heading(1100),unknown);
+    }
+  }
+});
+
+test('切换横屏只换朝向坐标，不重置步频或把甩手机当作稳定朝向',()=>{
+  function run(rotate) {
+    const m=create();
+    return simulate(m,10,(t,now)=>{
+      m.orientation(compass(70,4),now,rotate&&now>=4000&&now<8000?90:0);
+      return walking(t);
+    }).map(step=>step.at);
+  }
+  assert.equal(run(false).length,18);
+  assert.deepEqual(run(true),run(false));
+  const m=create();
+  simulate(m,6,(t,now)=>{
+    m.orientation(compass(35,4),now,now>=4000?90:0);
+    if(now>=4000&&now<=4150)assert(m.heading(now).confidence<.25);
+    return oscillation(t,2,1.5,200,now%500===120);
+  },{hz:50});
+});
+
+test('陀螺仪连续且仅微动时，罗盘单独突转一秒不会把方向指向相反侧',()=>{
+  const m=create(),samples=[];
+  for(let now=0;now<=3000;now+=20){
+    m.motion({...total(0),rotationRate:{alpha:.8,beta:.3,gamma:-.3}},now);
+    if(now%100)continue;
+    const burst=now>=1000&&now<2100;
+    m.orientation(compass(burst?155:30,5),now);
+    const h=m.heading(now);
+    if(burst){
+      assert(h.confidence<.52);
+      if(h.heading!==null)assert.equal(h.heading,30);
+    }
+    if(h.confidence>=.52)samples.push(h.heading);
+  }
+  assert(samples.length>10&&samples.every(x=>x===30));
+  assert(m.heading(3000).confidence>=.52);
+});
+test('真实转动、缺失或空壳陀螺仪和屏幕旋转不被当成单独的磁场冲击',()=>{
+  for(const type of ['rotation','zero','absent','display']){
+    const m=create();
+    for(let now=0;now<=1900;now+=20){
+      const turning=now>800&&now<=1100;
+      const rate=type==='zero'?0:type==='rotation'&&turning?300:1;
+      const spin=type==='absent'?null:{alpha:rate,beta:0,gamma:0};
+      m.motion({...total(0),rotationRate:spin},now);
+      if(now%100)continue;
+      if(type==='display')m.orientation(compass(25,5),now,now>=1100?90:0);
+      else m.orientation(compass(now>=1100?115:25,5),now);
+    }
+    const h=m.heading(1900);
+    assert(h.confidence>.52&&Math.abs(h.heading-115)<.1,type);
+  }
+});
+
+test('静止证据须有连续重力数据，停采、设备抬起和重新行走立即失效',()=>{
+  const m=create();
+  assert(!m.still(0));
+  for(let i=0;i<130;i++)m.motion(total(0),i*20);
+  assert(m.still(2590));assert(!m.still(3000));
+  m.motion(total(0),3020);assert(!m.still(3020));
+  for(let i=1;i<=120;i++)m.motion(total(0),3020+i*20);
+  assert(m.still(5420));m.motion(total(1.2),5440);assert(!m.still(5440));
+  m.reset();
+  for(let i=0;i<200;i++)m.motion({acceleration:{x:0,y:0,z:0}},i*20);
+  assert(!m.still(4000));
+});

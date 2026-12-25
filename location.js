@@ -39,6 +39,8 @@
     const secure=read(W,'isSecureContext')===true;
     const upgrade=!secure&&W.location?.protocol==='http:';
     const motionEvents=!!read(W,'DeviceMotionEvent')||'ondevicemotion' in W;
+    const orientationEvents=!!read(W,'DeviceOrientationEvent')||'ondeviceorientation' in W||
+      'ondeviceorientationabsolute' in W;
     const view={secure,upgrade,geoMissing:!('geolocation' in nav),temporary:false,
       get mode(){return mode},
       get detected(){return detected},
@@ -48,14 +50,15 @@
       get mobile(){return !!this.system},
       get accelerometer(){return this.android&&typeof read(W,'Accelerometer')==='function'},
       get canGuide(){return this.mobile&&(upgrade||secure&&(!this.geoMissing||motionEvents||this.accelerometer))},
-      on:false,guiding:false,follow:false,motion:'off',
+      on:false,guiding:false,follow:false,motion:'off',compass:'off',canOrient:orientationEvents,
       track:null,denied:false,waiting:false,hasSignal:false,arrival:false};
     const key='cpmap.cp33.lastfix.1';
     // A later conflicting report invalidates reuse as a current origin,
     // while navigation may still display the previous fix as "last".
     let pageFix,reusable=false,originRequest=null;
-    let tracker,detector,watch=null,loop=null,session=0,watchEpoch=0;
-    let replyAt=0,signalAt=0,bearingAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
+    let tracker,detector,direction,watch=null,loop=null,session=0,watchEpoch=0;
+    let replyAt=0,signalAt=0,requestedAt=0,hiddenAt=0,failedAt=0;
+    let lastDraw=0,headingAt=0,displayed=null,screenAngle=null;
     let suspended=false,geoDenied=false,motionAt=0,choosing=false;
     let sampleReady=false,singleOnly=false,pendingSample=null,nextFixAt=0;
     let motionEpoch=0,sensor=null,useSensor=false;
@@ -78,10 +81,12 @@
         stop({quiet:true,forget:true});
         return true;
       }
-      if(view.guiding){
+      if(!view.guiding){
+        motionEpoch++;stopSensors();view.orientation=false;view.compass='off';
+      }else{
         // Retain the existing watch and route progress. Don't request any
         // permission here or attach a late grant from the previous mode.
-        motionEpoch++;stopSensors();bearingAt=0;view.track.heading=null;
+        motionEpoch++;stopSensors();
         useSensor=false;
         if(view.motion==='asking')view.motion='unavailable';
         if(!motionEvents&&view.motion!=='denied'){
@@ -192,6 +197,12 @@
         watch=null;
       }
     }
+    function resetDirection(){
+      direction?.reset();
+      detector?.reset();
+      headingAt=lastDraw=0;displayed=screenAngle=null;
+      if(view.track){view.track.heading=null;view.track.headingSource=null}
+    }
     function stopSensors(){
       W.removeEventListener('deviceorientation',orientation);
       W.removeEventListener('deviceorientationabsolute',orientation);
@@ -201,7 +212,7 @@
         old.onreading=old.onerror=null;
         try{old.stop()}catch(_){}
       }
-      if(detector)detector.reset();
+      resetDirection();
     }
     function release(){
       clearWatch();clearInterval(loop);loop=null;
@@ -211,6 +222,7 @@
       cancelOrigin();
       session++;release();suspended=choosing=false;
       view.on=view.guiding=view.follow=view.waiting=false;
+      view.compass='off';view.orientation=false;
       view.arrival=arrived;
       if(view.track)view.track.running=false;
       if(!arrived)view.track=tracker=null;
@@ -219,13 +231,35 @@
     }
     function refresh(what){
       if(!view.on||suspended)return;
+      if(view.track.paused)resetDirection();
       if(view.track.arrived){stop({arrived:true});return}
       update(what);
+    }
+    // The tracker also runs standalone in the route replay. In the live
+    // controller a single resolver owns the displayed bearing, even on a
+    // rejected step. Updating the needle alone must not reflow the card.
+    function resolveDirection(now,notify=false){
+      const t=view.track;
+      if(!t?.p||t.paused)return;
+      const sample=detector.heading(now);
+      let next=direction.read(now,sample,detector.still(now));
+      if(next)headingAt=now;
+      // Bridge a few low-quality frames while turning. Do not prolong a
+      // missing or invalid compass, or pass this display hold to the tracker.
+      else if(displayed?.kind==='compass'&&sample.heading!=null&&
+          now>=headingAt&&now-headingAt<380)next=displayed;
+      const changed=next?.kind!==displayed?.kind;
+      const move=next&&displayed&&Math.abs((next.angle-displayed.angle+540)%360-180)>2;
+      if(changed||move||!notify)displayed=next;
+      t.heading=displayed?.angle??null;
+      t.headingSource=displayed?.kind??null;
+      if(notify&&(changed||move))refresh(changed?'quality':'heading');
     }
     function signal(result){
       const now=Date.now(),t=view.track,old=t.lastFix,route=t.route;
       result=reading(result,now);
-      if(tracker.fix(result,now)){
+      const still=view.guiding&&detector.still(now);
+      if(tracker.fix(result,now,still)){
         failedAt=0;signalAt=Math.min(result.timestamp,now);view.waiting=false;view.hasSignal=true;
         nextFixAt=Math.max(nextFixAt,signalAt+refreshEvery);
         if(pendingSample)pendingSample.superseded=true;
@@ -233,17 +267,18 @@
         else reusable=false;
         const stride=tracker.takeStride();
         if(stride)detector.calibrate(stride);
-        const {heading,speed}=result.coords;
-        if(Number.isFinite(heading)&&heading>=0&&heading<360&&Number.isFinite(speed)&&speed>.65)bearingAt=now;
+        direction.fix(result,now,detector.heading(now),still);
+        resolveDirection(now);
         refresh(route!==t.route?'route':'fix');
       }else if(t.reason){
+        direction.reset();resolveDirection(now);
         reusable=false;view.hasSignal=false;view.waiting=false;refresh('quality');
       }
     }
     function denied(){
       geoDenied=view.denied=true;view.waiting=view.hasSignal=false;
       clearWatch();keep(null);
-      tracker.revoke();
+      tracker.revoke();resetDirection();
       if(!view.guiding){stop({quiet:true});update('denied');return}
       refresh('route');
     }
@@ -265,6 +300,7 @@
         if(token.superseded||(!view.hasSignal&&!view.waiting))return;
         reusable=view.waiting=view.hasSignal=false;
         tracker.lose(e?.code===3?'timeout':'unavailable');
+        direction.reset();resolveDirection(Date.now());
         refresh('quality');
       }
       try{
@@ -288,6 +324,7 @@
         reusable=view.waiting=view.hasSignal=false;
         failedAt=Date.now();
         tracker.lose(e&&e.code===3?'timeout':'unavailable');
+        direction.reset();resolveDirection(Date.now());
         refresh('quality');
       }
       try{
@@ -345,23 +382,31 @@
       }
       return angle;
     }
+    function screenChanged(){
+      if(!view.on||!view.orientation||suspended)return false;
+      const current=displayAngle()+(M.screen?.rotation||0);
+      if(current===screenAngle)return false;
+      if(screenAngle!==null)direction.rotate();
+      screenAngle=current;
+      detector.clearHeading();
+      headingAt=0;
+      resolveDirection(Date.now());
+      return true;
+    }
     function orientation(e){
-      if(!view.guiding||suspended||!view.orientation)return;
+      if(!view.on||suspended||!view.orientation)return;
       // Android Chrome emits relative and absolute readings concurrently.
       // Relative alpha is not north-referenced and must not erase the compass.
       if(view.android&&!Number.isFinite(e.webkitCompassHeading)&&e.absolute!==true)return;
       const now=Date.now();
       // The map's landscape toggle can rotate the app independently of the OS.
-      detector.orientation(e,now,displayAngle()+(M.screen?.rotation||0));
-      if(!view.track.p||view.track.paused||now-bearingAt<120)return;
-      const sample=detector.heading(now);
-      if(sample.confidence>=.5&&Number.isFinite(sample.heading)){
-        bearingAt=now;
-        const next=geo.magneticBearing(sample.heading),old=view.track.heading;
-        if(!Number.isFinite(old)||Math.abs(next-old)>3){
-          view.track.heading=next;refresh('heading');
-        }
-      }
+      const rotated=screenChanged();
+      const angle=screenAngle;
+      detector.orientation(e,now,angle);
+      if(!view.track.p||view.track.paused||(!rotated&&now-lastDraw<95))return;
+      lastDraw=now;
+      resolveDirection(now,!rotated);
+      if(rotated)refresh('quality');
     }
     function motion(e){
       if(!view.guiding||suspended||view.motion!=='on')return;
@@ -370,12 +415,16 @@
       motionAt=now;
       if(view.noMotionData){view.noMotionData=false;refresh('quality')}
       const step=detector.motion(e,now);
+      if(!step&&view.track.headingSource==='course'&&detector.still(now)&&now-lastDraw>=200){
+        lastDraw=now;
+        resolveDirection(now,true);
+      }
       if(step){
         const t=view.track,paused=t.paused;
-        if(tracker.step(step)){
-          if(Number.isFinite(step.heading)&&step.confidence>=.52)bearingAt=step.at;
-          refresh('step');
-        }else if(paused!==t.paused)refresh('quality');
+        const accepted=tracker.step(direction.correctStep(step));
+        resolveDirection(now,!accepted&&!t.paused);
+        if(accepted)refresh('step');
+        else if(paused!==t.paused)refresh('quality');
       }
     }
     function vector(a){return a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&Number.isFinite(a.z)}
@@ -406,7 +455,7 @@
       }catch(err){failed(err)}
     }
     function listenOrientation(){
-      if(!view.guiding||suspended||!view.orientation)return;
+      if(!view.on||suspended||!view.orientation)return;
       W.addEventListener('deviceorientation',orientation,{passive:true});
       if(view.android)W.addEventListener('deviceorientationabsolute',orientation,{passive:true});
     }
@@ -417,6 +466,21 @@
         return Promise.resolve(result).then(s=>s==='granted',()=>false);
       }
       catch(_){return Promise.resolve(false)}
+    }
+    // The map's location button asks for position only. Asking for the
+    // compass is a separate gesture, and never starts the step detector.
+    function toggleCompass(){
+      if(!view.on||view.guiding||suspended||doc.hidden||!orientationEvents||!view.track?.p)return;
+      const id=session,epoch=++motionEpoch;
+      if(view.orientation||view.compass==='asking'){
+        view.orientation=false;view.compass='off';stopSensors();refresh('quality');return;
+      }
+      view.compass='asking';refresh('quality');
+      request(read(W,'DeviceOrientationEvent'),orientationEvents,view.android).then(ok=>{
+        if(id!==session||epoch!==motionEpoch||!view.on||view.guiding)return;
+        view.orientation=ok;view.compass=ok?'on':'denied';
+        listenOrientation();refresh('quality');
+      });
     }
     function askMotion(){
       // Start both requests in the same user gesture. A pending compass
@@ -433,8 +497,7 @@
         listenMotion();refresh('quality');
       });
       const orientationEvent=read(W,'DeviceOrientationEvent');
-      request(orientationEvent,!!orientationEvent||'ondeviceorientation' in W||
-        'ondeviceorientationabsolute' in W,view.android).then(ok=>{
+      request(orientationEvent,orientationEvents,view.android).then(ok=>{
         if(!current())return;
         view.orientation=ok;
         listenOrientation();refresh('quality');
@@ -449,7 +512,7 @@
       tracker.tick(now);
       if(view.waiting&&now-requestedAt>11000){view.waiting=false;tracker.lose('timeout')}
       if(view.hasSignal&&now-signalAt>8500)view.hasSignal=false;
-      if(t.heading!=null&&now-bearingAt>5500){t.heading=null;refresh('heading')}
+      if(t.heading!=null&&!t.paused)resolveDirection(now,true);
       if(sampleReady)sample();
       // Plain location mode and watch-only providers retain the slower
       // single-watch recovery path. Never interrupt an unanswered prompt.
@@ -463,9 +526,10 @@
       cancelOrigin();
       if(!view.mobile||!secure||doc.hidden||(route?!view.canGuide:view.geoMissing))return false;
       stop({quiet:true});
-      geoDenied=false;failedAt=signalAt=bearingAt=0;
+      geoDenied=false;failedAt=signalAt=0;
       requestedAt=Date.now();
       detector=W.CPMotion.create();
+      direction=W.CPDirection.create(geo,M.nav);
       tracker=W.CPTracker.create(M,K,geo);
       if(!view.geoMissing)remembered();
       tracker.useRoute(route,requestedAt);
@@ -488,13 +552,13 @@
       if(!view.guiding||origin?.k==='position'||!tracker.manual(origin,Date.now()))return false;
       reusable=false;
       view.follow=true;view.waiting=false;view.hasSignal=false;
-      detector.reset();refresh('route');return true;
+      resetDirection();refresh('route');return true;
     }
     function confirmDoor(index){
       if(!view.guiding||!tracker.atDoor(index,Date.now()))return false;
       reusable=false;
       view.follow=true;view.waiting=false;view.hasSignal=false;
-      detector.reset();refresh('route');return true;
+      resetDirection();refresh('route');return true;
     }
     function replan(route){
       if(view.guiding && route){
@@ -543,7 +607,7 @@
     doc.addEventListener('visibilitychange',()=>doc.hidden?hide():show());
     W.addEventListener('pagehide',hide);
     W.addEventListener('pageshow',show);
-    return {view,selectSystem,findOrigin,cancelOrigin,begin,stop,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
+    return {view,selectSystem,findOrigin,cancelOrigin,begin,stop,toggleCompass,screenChanged,retry,confirmOrigin,confirmDoor,replan,arrive,chooseLandmark,resumeAt};
   }
   W.CPLocation={create};
 })(window);

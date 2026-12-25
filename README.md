@@ -23,7 +23,7 @@ python3 tools/build.py
 python3 -B tests/serve.py --preview --port 8787
 ```
 
-正式上线请按[部署与回退手册](deploy/README.md)配置 HTTPS、备份服务和证书续期。仓库包含部署模板和点位白名单，证书与用户数据由各部署实例自行管理。[核对 v1.2.0 线上构建](docs/releases/v1.2.0.md)。
+正式上线请按[部署与回退手册](deploy/README.md)配置 HTTPS、备份服务和证书续期。仓库包含部署模板和点位白名单，证书与用户数据由各部署实例自行管理。[核对 v1.3.0 线上构建](docs/releases/v1.3.0.md)。
 
 ## 逛展时怎么用
 
@@ -31,7 +31,8 @@ python3 -B tests/serve.py --preview --port 8787
 2. 输入摊号、街道、企业名、服务或门牌。支持全角、简写、分馆和类别筛选。普通同人摊号按场地图推算，街道名称不能代替社团名。
 3. 在搜索结果、地图详情或心愿单点「去这里」，起点默认填入「当前位置」。允许精确定位后会自动规划。也可先点「路线」再选终点。若无法定位，终点会保留，可重新定位、手选身边的地点或明确选择常服普票入口。
 4. 点起点可改选摊位、地标或切回「使用当前位置」。先设起点或按票种选入口时，路线沿用手动选择。点「开始导航」才会持续定位和计步。允许切换 iOS 和安卓。路线支持换向、大路及大门偏好。7.1 馆单向出馆和上海时间 15 点后的西步道分流按图示计算，请遵守现场导流。
-5. 在心愿单里记备注、标记已逛、按馆筛选。要换浏览器或地址，先在原页面复制以 `CP33.W1.` 开头的分享码，再在新页面选择「粘贴分享码」并确认导入。可选附加备注，已逛状态、设备凭证和旧展品不会随码转移，已有条目不会被覆盖。
+5. 实心箭头显示行进方向或手机朝向，空心箭头只指示路线，橙色和虚线圈提示位置需要核对。首页定位后可点「看朝向」，只启用罗盘。导航时失去可靠定位会按步数估算，走到熟悉的门或摊位可点「按地点校准」。
+6. 在心愿单里记备注、标记已逛、按馆筛选。要换浏览器或地址，先在原页面复制以 `CP33.W1.` 开头的分享码，再在新页面选择「粘贴分享码」并确认导入。可选附加备注，已逛状态、设备凭证和旧展品不会随码转移，已有条目不会被覆盖。
 
 ## 身份与数据
 
@@ -54,13 +55,15 @@ npm run test:routes
 npm run test:mobile
 npm run test:navigation
 npm run test:origin
+npm run test:arrow
+npm run test:heading
 npm run test:system
 CPMAP_ENGINES=webkit,chromium,firefox npm run test:wishes
 npm run test:field
 ```
 
 - 主页面、离线更新与独立测量页分别输出到 `dist/index.html`、`dist/sw.js`、`dist/check/index.html`。地图界面和运行所需的样式、数据、脚本在构建时内联。
-- `node tools/replay-position.cjs` 复算 19 个合成场景。`node tools/venue-evaluation.cjs` 核对场馆轴线和门距。iPhone 复制摘要到 Mac 后，运行 `pbpaste | node tools/compare-field.cjs`。见[定位复演](docs/position-replay.md)、[场馆资料](docs/venue-evaluation.md)和[摘要汇总](docs/compare-field.md)。
+- `node tools/replay-position.cjs` 复算 19 个合成场景。`node tools/replay-heading.cjs` 对比单一来源和多种信号下的[方向误差](docs/heading.md)。`node tools/venue-evaluation.cjs` 核对场馆轴线和门距。iPhone 复制摘要到 Mac 后，运行 `pbpaste | node tools/compare-field.cjs`。见[定位复演](docs/position-replay.md)、[场馆资料](docs/venue-evaluation.md)和[摘要汇总](docs/compare-field.md)。
 - 可用 `CPMAP_URL` 指定有权验收的地址。用线上地址运行时，默认跳过真实备份写入。任何启用线上测试写入的操作都要隔离测试身份并只清理经核验的合成记录。浏览器引擎模拟不能代替真机或场馆测量。
 
 ## 代码结构
@@ -70,7 +73,7 @@ npm run test:field
 | `index.html`、`boot.js`、`sw.js`、`tools/build.py` | 启动、单文件打包、版本校验与离线缓存 |
 | `floor.js`、`map.js`、`event.js` | 八馆平面、11,586 个固定点、搜索、路网与场次规则 |
 | `drawing.js`、`cards.js`、`app.js` 与样式 | 地图手势、手机键盘、五栏、地点及路线卡 |
-| `geo.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
+| `geo.js`、`direction.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
 | `store.js`、`wishes.js`、`server/` | 心愿单、文字码、本机记录和可选备份 |
 | `tools/field/`、`tests/`、`deploy/` | 手机自测、自动回归和发布脚本 |
 
