@@ -1,0 +1,78 @@
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{hash}}'; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>场馆量点 · 离线制图</title>
+<style>{{style}}</style>
+</head>
+<body>
+<header>
+  <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+    <rect width="42" height="42" rx="13" fill="#ffd347"/>
+    <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+      <circle cx="21" cy="21" r="10"/><path d="M21 7v7m14 7h-7m-7 14v-7M7 21h7"/>
+    </g>
+    <circle cx="21" cy="21" r="3" fill="currentColor"/>
+  </svg>
+  <div><h1>场馆量点</h1><span id="event"></span></div>
+  <p>仅供制图准备 · 本地离线使用</p>
+</header>
+<main>
+<section class="map">
+  <div class="bar">
+    <select id="hall" aria-label="选择展馆或广场"></select>
+    <div class="switch">
+      <button id="rect" aria-pressed="true">量矩形</button>
+      <button id="point" aria-pressed="false">取点</button>
+    </div>
+  </div>
+  <canvas aria-label="场地平面图。点选量取坐标，拖动平移，滚轮或双指缩放。也可以在地点数据中手填米数。"></canvas>
+  <div class="bar actions">
+    <span id="axes">X 向右 · Y 向下</span>
+    <button id="minus" aria-label="缩小">−</button><button id="plus" aria-label="放大">+</button>
+    <button id="fit">全图</button><button id="clear">清除</button>
+  </div>
+  <p id="tip" role="status"></p>
+  <div id="legend"><span>门</span><span>柱与隔墙</span><span>展位与摊排</span><span>地点</span></div>
+  <details>
+    <summary>叠加本地参考图</summary>
+    <p>选择 PNG、JPEG 或 WebP 图片。只在本页读取，切换展馆时清除。</p>
+    <input id="file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="参考平面图">
+    <div id="overlay" hidden>
+      <p>用左上角坐标和图宽对齐门柱，旋转角度以左上角为中心。</p>
+      <div class="fields">
+        <label>左上 X<input id="left" type="number" step="0.1"></label>
+        <label>左上 Y<input id="top" type="number" step="0.1"></label>
+        <label>图宽（米）<input id="span" type="number" min="0.01" step="0.1"></label>
+        <label>顺时针（度）<input id="angle" type="number" step="0.1"></label>
+        <label>不透明度<input id="opacity" type="range" min="0" max="1" step="0.05" value="0.55"></label>
+        <button id="remove">移除参考图</button>
+      </div>
+    </div>
+  </details>
+</section>
+<section class="data">
+  <div class="bar"><h2>地点数据</h2><span>单位为米 · 可微调</span></div>
+  <div class="fields" id="dimensions">
+    <label>中心 X<input id="x" type="number" step="0.005" placeholder="—"></label>
+    <label>中心 Y<input id="y" type="number" step="0.005" placeholder="—"></label>
+    <label>宽<input id="width" type="number" min="0.01" step="0.01" placeholder="—"></label>
+    <label>深<input id="depth" type="number" min="0.01" step="0.01" placeholder="—"></label>
+  </div>
+  <div class="fields" id="info">
+    <label>地点 ID<input id="id" maxlength="96" placeholder="例如 mx_001"></label>
+    <label>类型<select id="kind"></select></label>
+    <label>名称<input id="name" maxlength="256" placeholder="例如 春日画室"></label>
+    <label>编号（选填）<input id="code" maxlength="2048" placeholder="例如 001"></label>
+  </div>
+  <label for="csv">places.csv 数据行</label>
+  <textarea id="csv" spellcheck="false" rows="3" readonly placeholder="按标准模板生成 12 列，不含表头"></textarea>
+  <p id="status" role="status"></p>
+  <button id="copy" disabled>复制一行 CSV</button>
+</section>
+</main>
+<footer>拖动平移，滚轮或双指缩放。请将数据行粘贴到本场标准模板的末尾。本页不会保存或修改项目文件。</footer>
+<script>{{script}}</script>
+</body>
+</html>

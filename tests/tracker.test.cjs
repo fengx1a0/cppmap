@@ -8,7 +8,8 @@ const start = Date.parse('2026-12-26T11:00:00+08:00');
 let now = start;
 beforeEach(() => { now = start; });
 const window = {};
-for (const file of ['floor', 'map', 'geo', 'motion', 'tracker']) {
+require('../tools/load-event.cjs').loadEvent(window);
+for (const file of ['floor', 'map', 'routing', 'geo', 'motion', 'tracker']) {
   const source = readFileSync(join(__dirname, '..', file + '.js'), 'utf8');
   Function('window', 'Date', source)(window, { now: () => now });
 }

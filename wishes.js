@@ -1,17 +1,25 @@
 (function(window){
 'use strict';
 
-const PREFIX = 'CP33.W1.', MAX_CODE = 32768, MAX_NOTE = 60, PAGE = 30;
-const ROUTE_PREFIX = 'CP33.R1.', MAX_ROUTE_PASTE = 65536;
-const incompleteRoute = '请粘贴完整的 CP33 路线码。';
+const EVENT = window.CPEvent?.id ?? 'CP33';
+const BRAND = window.CPEvent?.brand || EVENT;
+const PREFIX = EVENT + '.W1.', MAX_CODE = 32768, MAX_NOTE = 60, PAGE = 30;
+const ROUTE_PREFIX = EVENT + '.R1.', MAX_ROUTE_PASTE = 65536;
+const incompleteRoute = '请粘贴完整的 ' + BRAND + ' 路线码。';
+const incompleteWish = '请粘贴完整的 ' + BRAND + ' 心愿分享码。';
+const foreignCode = '这份分享码不属于 ' + BRAND + '，请核对场次并复制完整的分享码。';
 const invalidRoute = '路线码校验失败，请核对地图版本或重新复制。';
+// Chat apps may wrap anywhere in the event ID or version. Match a whole
+// header so the first bytes of a W1 payload cannot be mistaken for R1.
+const headers = () => /[A-Z](?:\s*[A-Z0-9_-]){1,23}\s*\.\s*([A-Z])\s*\d[\d\s]*\.?/g;
+const eventMarker = new RegExp([...EVENT].join('\\s*') + '\\s*\\.(?=\\s*[A-Z])');
 const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
 const text = value => typeof value === 'string' ? value : '';
 const trimNote = value => Array.from(text(value).slice(0,MAX_NOTE * 2).replace(/\0/g,'�')).slice(0,MAX_NOTE).join('');
 const invalidCode = '分享码有误或与本场地图不匹配，请重新复制。';
 const tooLong = '分享码过长，请关闭「附上备注」或分馆分享。';
 
-// W1 uses a sorted CP33 ID dictionary. Each big-endian 16-bit word is an ID
+// W1 uses the event's sorted ID dictionary. Each big-endian 16-bit word is an ID
 // index. A set high bit adds a byte count followed by the note in UTF-8.
 // CRC-32 covers both the transmitted text and the resolved IDs so a change
 // in the dictionary cannot silently redirect a wish to a different booth.
@@ -50,10 +58,11 @@ function dictionary(index){
   return code;
  }
  function decode(value){
+  if(typeof value !== 'string') throw Error(incompleteWish);
   if(value.length > MAX_CODE) throw Error('分享码过长，请确认只粘贴了一份分享码。');
   const code = value.replace(/\s/g,'');
-  if(!/^CP\d+\./.test(code)) throw Error('请粘贴完整的 CP33 心愿分享码。');
-  if(!code.startsWith('CP33.')) throw Error('这份分享码不属于 CP33，请核对场次。');
+  if(!/^[A-Z][A-Z0-9_-]{1,23}\./.test(code)) throw Error(incompleteWish);
+  if(!code.startsWith(EVENT + '.')) throw Error(foreignCode);
   if(!code.startsWith(PREFIX)) throw Error('暂不支持这个版本的分享码。');
   const parts = code.slice(PREFIX.length).split('.');
   const body = parts[0];
@@ -111,7 +120,7 @@ function dictionary(index){
    bytes += String.fromCharCode(i >> 8,i & 255);
   }
   const body = base64url(bytes);
-  // Bind the ordered payload to the complete sorted CP33 dictionary.
+  // Bind the ordered payload to the event and its complete sorted dictionary.
   const code = ROUTE_PREFIX + body + '.' + checksum(body,ids,ROUTE_PREFIX);
   if(code.length > MAX_CODE) throw Error('路线码过长，请减少站点。');
   return code;
@@ -121,16 +130,19 @@ function dictionary(index){
   if(value.length > MAX_ROUTE_PASTE) throw Error('文字过长，请只粘贴一份路线码。');
   // Find a single header before removing whitespace so chat text can flank
   // a wrapped code without silently accepting a valid prefix of a longer one.
-  const headers = /C\s*P\s*\d[\d\s]*\.\s*[A-Z]\s*\d[\d\s]*\.?/g;
-  const header = headers.exec(value);
+  const pattern = headers();
+  const header = pattern.exec(value);
   if(!header) throw Error(incompleteRoute);
-  if(headers.exec(value)) throw Error('请一次只粘贴一份路线码。');
-  const prefix = header[0].replace(/\s/g,'');
-  if(!prefix.endsWith('.')) throw Error(incompleteRoute);
-  if(!prefix.startsWith('CP33.')) throw Error('这份分享码不属于 CP33，请核对场次。');
-  if(prefix.startsWith('CP33.W')) throw Error('这是心愿分享码，请在心愿单中导入。');
+  if(pattern.exec(value)) throw Error('请一次只粘贴一份路线码。');
+  if(!header[0].endsWith('.')) throw Error(incompleteRoute);
+  // An uppercase chat label ("ROUTE ...") can look like part of a
+  // wrapped event ID. Only discard it at a whitespace boundary.
+  const marker = eventMarker.exec(header[0]);
+  if(!marker || marker.index && !/\s/.test(header[0][marker.index - 1])) throw Error(foreignCode);
+  if(!marker.index && header.index && /[\w+=/-]/.test(value[header.index - 1])) throw Error(incompleteRoute);
+  const prefix = header[0].slice(marker.index).replace(/\s/g,'');
+  if(header[1] === 'W') throw Error('这是心愿分享码，请在心愿单中导入。');
   if(prefix !== ROUTE_PREFIX) throw Error('暂不支持这个版本的路线码。');
-  if(header.index && /[\w+=/-]/.test(value[header.index - 1])) throw Error(incompleteRoute);
   const tail = value.slice(header.index + header[0].length);
   const end = tail.indexOf('.');
   if(end < 1) throw Error(incompleteRoute);
@@ -324,7 +336,7 @@ function create(M,s,ui){
   try{code=codec().encodeRoute(recentRoute)}
   catch(_){return head('导出路线')+wrap(warning('暂时无法生成路线码，请重新规划路线。'))}
   return head('导出路线')+wrap('<div class="wishForm"><b>'+esc(label)+'</b><p>'+esc(ends)+' · '+preference+'</p>'+
-   '<label for="routeCode">CP33 路线码</label><textarea id="routeCode" readonly'+codeAttrs+'>'+code+'</textarea>'+
+   '<label for="routeCode">'+esc(BRAND)+' 路线码</label><textarea id="routeCode" readonly'+codeAttrs+'>'+code+'</textarea>'+
    '<p id="routeCopyHint" role="status">在「心愿单」点「粘贴分享码」即可打开。仅分享地点顺序和偏好，不含定位、备注和已逛进度。</p></div>')+
    row(btn('routeSelect','全选','gray')+btn('routeCopy','复制路线码','accent'));
  }
@@ -372,14 +384,14 @@ function create(M,s,ui){
   try{code = codec().encode(w.items,w.include)}
   catch(e){error = e.message === tooLong ? tooLong : '无法生成分享码，请更新浏览器再试。'}
   const help = w.include ? '收到分享码的人可以看到本场地点和备注。分享码不含进度和展品。' : '仅分享本场地点，不含备注、进度和展品。';
-  return head('分享心愿单',recentRoute?routeKey():'') + wrap('<div class="wishForm"><b>CP33 · ' + esc(w.scope) + ' · ' + w.items.length + ' 个地点</b>' + option +
+  return head('分享心愿单',recentRoute?routeKey():'') + wrap('<div class="wishForm"><b>' + esc(BRAND) + ' · ' + esc(w.scope) + ' · ' + w.items.length + ' 个地点</b>' + option +
    '<p>' + help + '</p>' +
    (code ? '<label for="wishCode">心愿分享码</label><textarea id="wishCode" readonly' + codeAttrs + '>' + code + '</textarea>' +
     '<p id="wishCopyHint" role="status">请朋友在心愿单点「粘贴分享码」，预览后确认加入。离线也可使用。</p>' : warning(error)) + '</div>') +
    (code ? row(btn('wishSelect','全选','gray') + btn('wishCopy','复制分享码','accent')) : '');
  }
  function paste(w){
-  return head('粘贴分享码') + wrap('<div class="wishForm"><label for="wishPaste">CP33 心愿分享码或路线码</label>' +
+  return head('粘贴分享码') + wrap('<div class="wishForm"><label for="wishPaste">' + esc(BRAND) + ' 心愿分享码或路线码</label>' +
    '<textarea id="wishPaste" maxlength="' + (MAX_ROUTE_PASTE + 1) + '" placeholder="长按粘贴朋友发来的整段文字"' + codeAttrs + '>' + esc(w.text) + '</textarea>' +
    (w.error ? warning(w.error) : '') + '<p>路线码直接打开路线，不改动心愿单。心愿分享码先预览，再选择要加入的地点。</p></div>') +
    row(btn('wishScan','预览','accent'));
@@ -388,7 +400,7 @@ function create(M,s,ui){
   const fresh = w.fresh, count = fresh.filter(x => x.keep).length;
   const hidden = fresh.slice(limit()).filter(x => x.keep).length;
   const notes = fresh.filter(x => x.keep && x.note).length;
-  const summary = '<div class="wishReport">CP33 · 新地点 ' + fresh.length + ' 个 · 已有 ' + w.duplicates + ' 个' +
+  const summary = '<div class="wishReport">' + esc(BRAND) + ' · 新地点 ' + fresh.length + ' 个 · 已有 ' + w.duplicates + ' 个' +
    (fresh.length ? '<br>已选 ' + count + ' 个' + (notes ? '，含 ' + notes + ' 条备注' : '') +
     (limit() < fresh.length ? ' · 当前显示 ' + limit() + ' 个' : '') +
     (hidden ? '<br>未展开的 ' + hidden + ' 个已选地点也会加入。' : '') : '') + '</div>';
@@ -480,11 +492,11 @@ function create(M,s,ui){
  function scan(w){
   w.text = $('wishPaste').value;
   try{
-   if(/CP\d+\.R/.test(w.text.replace(/\s/g,''))){
+   if(headers().exec(w.text)?.[1] === 'R'){
     const route=codec().decodeRoute(w.text);
     const places=route.ids.map(id=>M.index[id]);
-    if(places.some((p,i)=>i>0&&M.nav.restricted(places[i-1],p)))
-     throw Error('路线包含逆行进入 7.1 馆的路段，请调整起点。');
+    const blocked=places.find((p,i)=>i>0&&M.nav.restricted(places[i-1],p));
+    if(blocked) throw Error('路线包含逆行进入 '+M.hallname(blocked.h)+'的路段，请调整起点。');
     return ui.importRoute(route,places);
    }
    const items = codec().decode(w.text);

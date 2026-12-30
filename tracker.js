@@ -57,25 +57,14 @@
     return diff;
   }
 
-  // The arrival hall's closed doors are drawn over openings in the base
-  // floor. A user marker must have clearance from these closed thresholds.
-  function onClosedDoor(M,p) {
-    if(!M.H?.[7] || p[0]<3 || p[1]<87)return false;
-    const [u,v]=M.uv(7,p);
-    return M.H[7].portals.some(d=>{
-      if(d.id===1)return false;
-      const x=u-d.u,y=v-d.v;
-      return abs(x*d.dv-y*d.du)<.34 && abs(x*d.du+y*d.dv)<d.w/2+.32;
-    });
-  }
   // Resolve only nearby cells on the navigable floor, never an arbitrary
   // boundary cell for an out-of-venue fix. Do not cross a hall wall to snap.
   function floorPoint(M, K, p, limit) {
     const nav = M.nav, {pass, n, mid, unit} = nav.footprint();
     if (!pass || !p || p.length<2 || !p.every(finite) || p.some(v => abs(v) > mid * unit + limit)) return null;
     const zone = K.zoneAt(p[0], p[1]);
-    if (!(zone>0)) return null;
-    if (nav.clear(p,.35) && !onClosedDoor(M,p) && nav.nearest(p)) return p;
+    if (!(zone>0) || K.isClosedHall(zone)) return null;
+    if (nav.clear(p,.35) && !nav.onClosedDoor(p) && nav.nearest(p)) return p;
     const ix = round(p[0] / unit) + mid, iy = round(p[1] / unit) + mid;
     let closest = null, best = limit + .001;
     const band = Math.ceil(limit / unit);
@@ -86,7 +75,7 @@
         if (d >= best) continue;
         const z = K.zoneAt(q[0], q[1]);
         if (!z || (zone > 0 && z !== zone && (zone <= 8 || z <= 8))) continue;
-        if (nav.validLeg(p,q) && nav.clear(q,.32) && !onClosedDoor(M,q)) {best = d; closest = q}
+        if (nav.validLeg(p,q) && nav.clear(q,.32) && !nav.onClosedDoor(q)) {best = d; closest = q}
       }
     }
     return closest;
@@ -254,7 +243,7 @@
       const a=K.zoneAt(...p), b=K.zoneAt(...q.point);
       return (a===b || a>8 && b>8) && !K.westFlow?.crosses(p,q.point) &&
         q.error<=clamp(radius*.70,5,12) &&
-        nav.validLeg(p,q.point) && nav.straight(p,q.point,.21) && !onClosedDoor(M,q.point);
+        nav.validLeg(p,q.point) && nav.straight(p,q.point,.21) && !nav.onClosedDoor(q.point);
     }
     function match(p, now, fresh, previous=null) {
       const r=state.route;
@@ -317,7 +306,7 @@
       return false;
     }
     function clearThreshold() {
-      // The west barrier can close under an existing point at 15:00. Move
+      // The west barrier can close under an existing point. Move
       // that old anchor only onto free floor on its own side of the barrier.
       const west=K.westFlow,p=state.p;
       if(!p || !west?.near?.(p[0],p[1],.35) || !west.closed() || nav.clear(p,.32))return;
@@ -432,7 +421,7 @@
       const mapped=raw;
       // Some solid cores have no zone ID. A bad fix in one of them is an
       // indoor obstruction, not evidence that the user left the venue.
-      if(state.p && (K.ground?.clear(...raw,.18)===false||onClosedDoor(M,raw)))
+      if(state.p && (K.ground?.clear(...raw,.18)===false||nav.onClosedDoor(raw)))
         return rejectPosition(min(at,now),true);
       const p=hypot(...raw)<=455?floorPoint(M,K,mapped,min(9,acc+3)):null;
       if(!p){
@@ -675,7 +664,7 @@
       const to=clamp(d+(reverse?-m:m),0,r.dist);
       const q=along(r,to);
       if(!nav.validLeg(p,q)){pause('restricted');return false}
-      if(!nav.clear(q,.18)||onClosedDoor(M,q))return hold(event.at,m);
+      if(!nav.clear(q,.18)||nav.onClosedDoor(q))return hold(event.at,m);
       const radius=hypot(initialRadius,4+walked*.19)+unplaced;
       if (walked+unplaced+m>160 || radius>39) {pause('drift');return false}
       walked+=m;

@@ -7,7 +7,8 @@ const { Script, createContext } = require('node:vm');
 const read = name => readFileSync(require.resolve('../' + name + '.js'), 'utf8');
 const start = Date.parse('2026-12-26T11:00:00+08:00');
 const floor = {};
-for (const name of ['floor', 'map']) Function('window', 'Date', read(name))(floor, { now: () => start });
+require('../tools/load-event.cjs').loadEvent(floor);
+for (const name of ['floor', 'map', 'routing']) Function('window', 'Date', read(name))(floor, { now: () => start });
 const { MapCP: map, HallKit: halls } = floor;
 map.nav.init();
 // This real route follows y = 0, so x is also the travelled distance in metres.

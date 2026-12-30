@@ -1,9 +1,13 @@
-// CP33 records. Only this module handles the device credential.
+// Local-first event records. Only this module handles the device credential.
 (function (W) {
   'use strict';
 
-  const LEGACY = 'necc.cp33.toy.fav';
-  const PREFIX = 'cpmap.cp33.v4.';
+  // Capture the edition once, including for delayed writes from a cached tab.
+  // Only CP33 had a pre-v4 store and an unqualified sync endpoint.
+  const EVENT = W.CPEvent?.id ?? 'CP33';
+  const LEGACY = EVENT === 'CP33' ? 'necc.cp33.toy.fav' : null;
+  const PREFIX = 'cpmap.' + EVENT.toLowerCase() + '.v4.';
+  const SYNC = '/cpmap/api/sync' + (EVENT === 'CP33' ? '' : '/' + EVENT);
   const BATCH = PREFIX + 'batch.';
   const DEVICE = PREFIX + 'device';
   const JOURNAL = PREFIX + 'journal';
@@ -65,6 +69,7 @@
     const records = new Map(), dirty = new Set(), chunks = new Set(), warnings = new Set();
     const partial = new Set(), blocked = new Map();
     let storage, local = false, legacyRead = false, changed = false, clock = 0;
+    const legacyText = () => LEGACY ? storage.getItem(LEGACY) : null;
     let damaged = false, skipped = 0;
     let device = null, badDevice = false, paused = false, phase = 'off';
     let firstRead = true, backupIssue = '', journal, generation = 0;
@@ -273,7 +278,7 @@
           catch (_) { failed = true; }
         }
         if (!legacyRead) {
-          const text = storage.getItem(LEGACY);
+          const text = legacyText();
           try {
             const missing = text === null ? 0 : migrate(text);
             invalid += missing;
@@ -292,7 +297,7 @@
         }
         if (supported) {
           const upgrade = firstRead && marker === null;
-          readDevice(upgrade, upgrade && !records.size && !damaged && !keys.size && storage.getItem(LEGACY) === null);
+          readDevice(upgrade, upgrade && !records.size && !damaged && !keys.size && legacyText() === null);
         }
         return true;
       } catch (_) {
@@ -533,7 +538,7 @@
       }
       try {
         const sent = cloudRows();
-        const response = await W.fetch('/cpmap/api/sync', {
+        const response = await W.fetch(SYNC, {
           method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
           // WebKit sends Origin: null for a POST with no-referrer. Keep the
           // real origin for server checks and strip all page/query details.

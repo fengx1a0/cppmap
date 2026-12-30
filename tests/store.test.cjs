@@ -5,11 +5,13 @@ const {webcrypto} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { eventSource } = require('../tools/load-event.cjs');
 
 const source = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const app = {};
 app.window = app;
-for (const file of ['floor.js', 'map.js']) vm.runInNewContext(source(file), app, {filename: file});
+vm.runInNewContext(eventSource(), app, {filename: 'event.js'});
+for (const file of ['floor.js', 'map.js', 'routing.js']) vm.runInNewContext(source(file), app, {filename: file});
 const M = app.MapCP;
 const script = new vm.Script(source('store.js'), {filename: 'store.js'});
 const LEGACY = 'necc.cp33.toy.fav';

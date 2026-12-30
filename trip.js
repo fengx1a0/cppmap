@@ -3,6 +3,7 @@
 (function(W){
  'use strict';
  const PAGE=40;
+ const EVENT=W.CPEvent?.id??'CP33';
  const nav=W.CPNavUI;
  function create(M,s,ui){
   const {btn,ico,esc,wrap,head,bar,section,preferences,steps,wishes,locating,
@@ -126,7 +127,7 @@
       if(loc.denied||!loc.track?.p){preview('定位已中断，路线已保留。');return}
       const approach=M.nav.route(origin,result.from,s.preference);
       if(!approach){
-       preview(M.nav.restricted(origin,result.from)?'当前位置无法进入 7.1 馆，请调整地点。':'当前位置暂时无法到达首站。');
+       preview(M.nav.restricted(origin,result.from)?'当前位置无法进入 '+M.hallname(result.from.h)+'，请调整地点。':'当前位置暂时无法到达首站。');
        return;
       }
       s.from=s.to=result.from;t.fallback=null;
@@ -145,9 +146,11 @@
    }catch(error){
     if(signal.aborted||t!==current())return;
     pending=null;
-    const msg=error.code==='restricted'?'7.1 馆仅可出馆，请将馆内地点设为起点。':
-     error.code==='unreachable'?'所选地点之间暂时无法通行，请调整起点或地点。':'路线暂时无法生成，请重新选择。';
-    choose(msg);
+    if(error.code==='restricted'){
+     const halls=new Set(places.filter(p=>M.nav.isExitOnly(p.h)).map(p=>p.h));
+     choose(halls.size>1?'所选地点涉及多个只出不进的馆，请分开规划。':
+      M.hallname(error.hall)+'仅可出馆，请将馆内地点设为起点。');
+    }else choose(error.code==='unreachable'?'所选地点之间暂时无法通行，请调整起点或地点。':'路线暂时无法生成，请重新选择。');
    }
   }
   function refresh(){
@@ -190,9 +193,9 @@
    if(!loc.secure||!location.hash.startsWith('#trip='))return false;
    try{
     const [pref,mode,code,...rest]=location.hash.slice(6).split('&');
-    if(!/^[0-3]$/.test(pref)||!['auto','ios','android'].includes(mode)||rest.length)throw Error();
+    if(!/^[0-3]$/.test(pref)||!['auto','ios','android'].includes(mode)||rest.length||!code?.startsWith(EVENT+'.'))throw Error();
     // v1.6 links used a list of public IDs. Preserve those fixed first stops.
-    const old=code?.startsWith('CP33.W1.');
+    const old=code.startsWith(EVENT+'.W1.');
     const entries=old?wishes.codec().decode(code):null;
     if(old&&(!entries.length||entries.some(item=>item.note)))throw Error();
     const route=old?{kind:'trip',ids:entries.map(p=>p.id),preference:Number(pref)}:wishes.codec().decodeRoute(code);
@@ -227,7 +230,7 @@
    if(loc.guiding&&!loc.track?.route){
     const reason=loc.track?.reason;
     if(reason==='restricted'||reason==='unroutable'){
-     preview(reason==='restricted'?'当前位置无法进入 7.1 馆，请调整首站。':'当前位置暂时无法到达起点。');
+     preview(reason==='restricted'?'当前位置无法进入 '+M.hallname(t.plan.from.h)+'，请调整首站。':'当前位置暂时无法到达起点。');
      return true;
     }
     // The plaza is a map reference only. Never feed a fabricated position
@@ -349,8 +352,10 @@
    }else if(t.fallback){
     const r=t.fallback.route;
     const reason=loc.denied?'未获定位权限':loc.geoMissing?'浏览器未提供定位':track?.reason==='outside'?'位置在场馆外':'暂时无法定位';
-    const hint=r?reason+'，默认从中央广场出发。':'中央广场无法逆行进入 7.1 馆，请核对首站。';
-    content+='<div class="tripWaiting tripFallback" role="status"><span>'+hint+'</span>'+
+    const plaza=M.hallname(0);
+    const hint=r?reason+'，默认从'+plaza+'出发。':M.nav.restricted(M.hub,t.plan.from)?
+     plaza+'无法逆行进入 '+M.hallname(t.plan.from.h)+'，请核对首站。':'从'+plaza+'暂时无法到达首站。';
+    content+='<div class="tripWaiting tripFallback" role="status"><span>'+esc(hint)+'</span>'+
      btn('tripRetry','重新定位','mini')+'</div>';
     if(r)content+='<div class="summary"><small>参考距离</small><strong>'+Math.round(r.dist)+
      '</strong><small>米</small><span>约 '+r.minutes+' 分钟</span></div>'+steps(r);

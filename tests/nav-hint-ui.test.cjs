@@ -3,8 +3,12 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 
+const {mapFor,readEvent}=require('../tools/load-event.cjs');
+const fixture=mapFor(readEvent());
+
 function example(){
-  const window={MapCP:{nav:{title:p=>p.name,location:()=>'中央广场',restricted:()=>false}}};
+  const nav={...fixture.MapCP.nav,title:p=>p.name,location:()=>'中央广场',restricted:()=>false};
+  const window={...fixture,MapCP:{...fixture.MapCP,nav}};
   const transitions=[];
   let hidden=true;
   const nodes={

@@ -1,8 +1,38 @@
 # AisleMap · 逛展地图
 
-[**Open the map**](https://111.229.150.20/cpmap/) · [中文](README.md) · [Run locally](#run-locally) · [MIT](LICENSE)
+[**Event guide (中文)**](docs/events.md) · [CSV template](docs/places.md) · [Floor-plan tool](docs/measure.md) · [中文](README.md) · [MIT](LICENSE)
 
-AisleMap is an unofficial mobile map for COMICUP 33 at the National Exhibition and Convention Center in Shanghai. It brings **8 ground-floor halls** and **11,586 mapped locations** into the browser, with booth search, walking directions, stamp booth listings and shared wish lists.
+AisleMap is a mobile map for the ground floor of the National Exhibition and Convention Center in Shanghai. The `模块分支` branch shares one venue model across events. Each event defines its open halls, tickets, entrances, exits, booth sizes, stamp stops and crowd controls. [CP33](events/cp33/) remains the default.
+
+## Preview a different event
+
+```sh
+git clone --branch 模块分支 https://github.com/fengx1a0/cppmap.git
+cd cppmap
+npm start -- --event demo26
+```
+
+Open the [local preview](http://127.0.0.1:8787/cpmap/). The fictional [DEMO26](events/demo26/) uses three halls, moves VIP admission to the northwest and turns the old queue hall into a market.
+
+<p align="center">
+  <a href="docs/screenshots/module-overview.png"><img width="32%" src="docs/screenshots/module-overview.png" alt="Three open halls and five closed halls"></a>
+  <a href="docs/screenshots/module-access.png"><img width="32%" src="docs/screenshots/module-access.png" alt="Admission cards and relocated VIP entrance"></a>
+  <a href="docs/screenshots/module-strip.png"><img width="32%" src="docs/screenshots/module-strip.png" alt="Variable-pitch table rows and stamp locations"></a>
+</p>
+<p align="center"><sub>Open halls · VIP entrance · Market stalls and stamps</sub></p>
+
+```sh
+npm run event:new -- spring27 --name 'Spring Fair' --date 2027-04-30 --halls 2,3,7
+npm run measure -- spring27
+npm run check:event -- spring27
+npm start -- --event spring27 --port 8788
+```
+
+Open `dist/measure/index.html` to measure two opposing corners and copy a CSV row. Add individual locations to `events/spring27/places.csv`, repeated tables to `layout.json`, and admission instructions to `access.json`. Validation checks references, footprint conflicts, available doors and access to the plaza. Each build carries a single event. Wish lists, cloud backups and exchange codes are scoped to that event.
+
+## CP33 map
+
+The [CP33 release](https://github.com/fengx1a0/cppmap/tree/v1.7.0) covers eight halls and 11,586 locations. The following pictures and figures describe that event.
 
 <p align="center">
   <a href="docs/screenshots/overview.png"><img width="32%" src="docs/screenshots/overview.png" alt="Eight exhibition halls surrounding the central plaza"></a>
@@ -45,8 +75,6 @@ Location and motion data stay on the phone. Wish lists are stored in the current
 Use Python 3.10+ with SQLite, Node.js 22.2+ and npm.
 
 ```sh
-git clone https://github.com/fengx1a0/cppmap.git
-cd cppmap
 npm start
 ```
 

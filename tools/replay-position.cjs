@@ -8,7 +8,8 @@ const { parseArgs } = require('node:util');
 const start = Date.parse('2026-12-26T11:00:00+08:00');
 let now = start;
 const window = {};
-for (const name of ['geo', 'floor', 'map', 'motion', 'tracker', 'direction']) {
+require('./load-event.cjs').loadEvent(window);
+for (const name of ['floor', 'map', 'routing', 'geo', 'motion', 'tracker', 'direction']) {
   Function('window', 'Date', readFileSync(join(__dirname, '..', name + '.js'), 'utf8'))(
     window, { now: () => now });
 }

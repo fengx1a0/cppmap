@@ -1,0 +1,22 @@
+{
+  "id": "DEMO26",
+  "demo": true,
+  "name": "纸上漫游 · 独立出版与手作展（虚构示例）",
+  "brand": "纸上漫游 · 示例展",
+  "venue": "necc",
+  "dates": ["2027-04-30", "2027-05-01"],
+  "defaultEntry": "star-vip",
+  "halls": [
+    {"id": 2, "name": "独立出版馆", "shortName": "出版", "badge": "出版", "prefix": "北区", "blurb": "图书、摄影与杂志", "color": "#246487", "tint": "#8bd1e8"},
+    {"id": 3, "name": "装置与工作坊馆", "shortName": "工作坊", "badge": "工作坊", "prefix": "西", "blurb": "纸艺装置、印刷体验与舞台"},
+    {"id": 7, "name": "手作与设计市集", "shortName": "市集", "badge": "市集", "prefix": "南", "blurb": "横向摊排与独立展台", "color": "#057464", "tint": "#78d8b4"}
+  ],
+  "flow": {"oneWay": [], "queues": [], "westClose": null},
+  "aliases": {"印刷": "活字", "集印": "拓印"},
+  "mapLabels": [
+    {"id": "public-north", "text": "北门入场"},
+    {"id": "star-vip", "text": "贵宾入口"},
+    {"id": "river-out", "text": "西门离场"}
+  ],
+  "guideServices": ["观众服务 · 3.1 馆咨询台", "急救点 · 东北馆间通道"]
+}

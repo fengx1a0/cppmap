@@ -2,8 +2,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 global.window = global;
+require('../tools/load-event.cjs').loadEvent(window);
 require('../floor.js');
 require('../map.js');
+require('../routing.js');
 const M = window.MapCP;
 const ids = (q, scope = 0) => M.search(q, scope).map(p => p.id);
 const fullWidth = code => code.replace(/[A-Z0-9.-]/g, c => String.fromCharCode(c.charCodeAt(0) + 65248));

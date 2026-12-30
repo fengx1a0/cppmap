@@ -1,4 +1,4 @@
-// A live position can guide the order. Only fixed CP33 stops enter the preview.
+// A live position can guide the order. Only fixed event stops enter the preview.
 (function (W) {
   'use strict';
 
@@ -40,7 +40,7 @@
       const path = shortest(cost, automatic);
       if (!path) {
         if (!automatic || skipApproach) throw failure('unreachable');
-        // For example, a visitor outside 7.1 cannot enter it. Allow any first
+        // A visitor outside an exit-only hall cannot enter it. Allow any first
         // stop for the preview, keeping every restriction between stops.
         skipApproach = true;
         cost[0].fill(0);
@@ -60,9 +60,9 @@
     }
   }
 
-  // Keep a hall together, including all 7.1 stops before its one-way exit.
+  // Visit every stop inside the exit-only hall before leaving it.
   // Outdoor stops (h = 0) are spread across the site, so compare them freely.
-  function* nearby(start, rest) {
+  function* nearby(start, rest, exitHall) {
     const groups = new Map();
     for (const p of rest) {
       if (!groups.has(p.h)) groups.set(p.h, []);
@@ -70,7 +70,7 @@
     }
     let current = start;
     while (groups.size) {
-      const sameHall = groups.get(7) || (current.h && groups.get(current.h));
+      const sameHall = (exitHall && groups.get(exitHall)) || (current.h && groups.get(current.h));
       let best = Infinity, group, index;
       for (const candidates of groups.values()) {
         if (sameHall && candidates !== sameHall) continue;
@@ -104,7 +104,7 @@
       order, legs, from, to, preference, closed, points: [p], lens: [0],
       stops: [{ kind: 'from', label: M.nav.title(from), p, d: 0 }],
       dist: 0, ops: 0, ordinary: 0, narrow: 0,
-      exitsSeven: false, westGate: false, westSide: false, seam: false
+      exitHall: 0, exitsSeven: false, westGate: false, westSide: false, seam: false
     };
     for (const leg of legs) {
       const offset = result.dist;
@@ -117,7 +117,7 @@
         result.stops.push({ ...stop, kind, d: offset + stop.d });
       }
       for (const key of ['dist', 'ops', 'ordinary', 'narrow']) result[key] += leg[key];
-      for (const key of ['exitsSeven', 'westGate', 'westSide', 'seam']) result[key] ||= leg[key];
+      for (const key of ['exitHall', 'exitsSeven', 'westGate', 'westSide', 'seam']) result[key] ||= leg[key];
     }
     result.minutes = Math.ceil(result.dist / 66);
     return result;
@@ -132,10 +132,16 @@
     checkAbort();
     if (!Array.isArray(places) || !places.length) throw failure('invalid');
     const ids = new Set();
+    let exitHall = 0;
     for (const p of places) {
       if (!hasPoint(p) || !p.id || M.index[p.id] !== p || p.k === 'position' ||
           p.k === 'external' || ids.has(p.id)) throw failure('invalid');
       ids.add(p.id);
+      // No ordering can start inside two different exit-only halls.
+      if (M.nav.isExitOnly(p.h)) {
+        if (exitHall && exitHall !== p.h) throw Object.assign(failure('restricted'), { hall: p.h });
+        exitHall = p.h;
+      }
     }
     let start, rest;
     if (automatic) {
@@ -146,7 +152,8 @@
       if (!ids.has(startId) || ordered && places[0].id !== startId) throw failure('invalid');
       start = M.index[startId];
       rest = places.filter(p => p !== start);
-      if (rest.some((p, i) => M.nav.restricted(ordered ? places[i] : start, p))) throw failure('restricted');
+      const blocked = rest.find((p, i) => M.nav.restricted(ordered ? places[i] : start, p));
+      if (blocked) throw Object.assign(failure('restricted'), { hall: blocked.h });
     }
     if (places.some(p => !M.nav.clear(p.at, .263))) throw failure('unreachable');
     preference = (preference | 0) & 3;
@@ -167,7 +174,7 @@
     report(0);
     const flow = W.HallKit.westFlow, changed = Symbol();
     for (;;) {
-      // A plan that spans 15:00 or midnight must use one set of rules throughout.
+      // A plan that spans a west gate change must use one set of rules throughout.
       const closed = flow.closed();
       let done = 0, deadline;
       async function pause() {
@@ -191,7 +198,7 @@
         if (compare) {
           trip = await compareRoutes(M, [start, ...rest], route, automatic);
         } else {
-          const stops = ordered ? rest : nearby(start, rest);
+          const stops = ordered ? rest : nearby(start, rest, exitHall);
           trip = await follow(automatic ? stops.next().value : start, stops, route);
         }
         const result = overview(M, trip, preference, closed);

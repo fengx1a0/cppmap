@@ -8,7 +8,8 @@ const home=path.resolve(__dirname,'..');
 process.chdir(home);
 const phone=require('./phones.cjs');
 const w={};
-for(const name of ['geo','floor','map','tracker']){
+require('../tools/load-event.cjs').loadEvent(w);
+for(const name of ['floor','map','routing','geo','tracker']){
   Function('window',fs.readFileSync(name+'.js','utf8'))(w);
 }
 const ll=(x,y,accuracy=4)=>{

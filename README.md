@@ -1,8 +1,40 @@
 # 逛展地图 · AisleMap
 
-[**打开地图**](https://111.229.150.20/cpmap/) · [English](README.en.md) · [本地运行](#本地运行) · [MIT](LICENSE)
+[**换展指南**](docs/events.md) · [录入地点](docs/places.md) · [图上量点](docs/measure.md) · [English](README.en.md) · [MIT](LICENSE)
 
-AisleMap 是为 COMICUP 33 制作的非官方手机地图。它在浏览器里还原了国家会展中心（上海）一层的 **8 个展馆**，收录 **11,586 个点位**，支持查摊、跨馆步行导航、查找集章点和分享心愿单。
+面向国家会展中心（上海）一层的手机地图。**场馆模型共用，每场展会独立配置。** 在 `模块分支` 上，换开放馆、VIP 通道、摊排、展台尺寸、集章点和分流规则，只需准备一份展会数据。默认场次仍为 [CP33](events/cp33/)。
+
+## 用下一场展会的数据
+
+```sh
+git clone --branch 模块分支 https://github.com/fengx1a0/cppmap.git
+cd cppmap
+npm start -- --event demo26
+```
+
+在[本地地图](http://127.0.0.1:8787/cpmap/)预览虚构的[纸上漫游示例展](events/demo26/)。它只开放三个馆，原入场区改为市集，VIP 入口移到西北侧。手机卡片和地图标注跟着数据变化。
+
+<p align="center">
+  <a href="docs/screenshots/module-overview.png"><img width="32%" src="docs/screenshots/module-overview.png" alt="仅有 2.1、3.1、7.1 三馆开放的示例展"></a>
+  <a href="docs/screenshots/module-access.png"><img width="32%" src="docs/screenshots/module-access.png" alt="西北侧 VIP 入口与新票种"></a>
+  <a href="docs/screenshots/module-strip.png"><img width="32%" src="docs/screenshots/module-strip.png" alt="可双向进入的 7.1 馆市集，横排展位与集章"></a>
+</p>
+<p align="center"><sub>按场次开放展馆　·　更换贵宾入口　·　改变摊排与集章点</sub></p>
+
+新建空白场次后，可用[本地量点工具](docs/measure.md)对齐平面图，点两个角得到展台中心和尺寸，复制 CSV 行到地点表。连续编号区域可用一段摊排配置生成。构建时会检查重号 ID、越界、失效引用、占地重叠和不可通行的停靠点。
+
+```sh
+npm run event:new -- spring27 --name '春季创作展' --date 2027-04-30 --halls 2,3,7
+npm run measure -- spring27
+npm run check:event -- spring27
+npm start -- --event spring27 --port 8788
+```
+
+地图一次只打包当前场次。心愿、备份和分享码按展会 ID 区分。[场次结构与发布前验收](docs/events.md)介绍了各项字段、导入流程与当前适用范围。
+
+## CP33 地图
+
+[CP33 正式版代码](https://github.com/fengx1a0/cppmap/tree/v1.7.0)还原了八个展馆，共 11,586 个点位，以下截图和统计来自该场次。
 
 <p align="center">
   <a href="docs/screenshots/overview.png"><img width="32%" src="docs/screenshots/overview.png" alt="八馆总览与中央广场"></a>
@@ -45,8 +77,6 @@ AisleMap 是为 COMICUP 33 制作的非官方手机地图。它在浏览器里�
 需要支持 SQLite 的 Python 3.10+、Node.js 22.2+ 和 npm。
 
 ```sh
-git clone https://github.com/fengx1a0/cppmap.git
-cd cppmap
 npm start
 ```
 

@@ -1,0 +1,24 @@
+/* Keep the logo, map label and controls visible when the brand is long.
+   The full event name is available on the map information page. */
+#mast .brand{flex-shrink:1;max-width:100%}
+#mast .longBrand .brandtext{display:grid;grid-template-columns:minmax(0,auto) auto;align-items:center}
+#mast .longBrand .wordmark{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transform:none;letter-spacing:-.3px;font-style:normal}
+#mast .venue{grid-column:1/-1;overflow:hidden}
+#loading b,#loading p{overflow-wrap:anywhere}
+
+/* Point names, stand codes, route labels and search terms are plain text
+   supplied by the exhibition. Allow even unspaced identifiers to wrap. */
+#page,.scroller,.headrow h2,.action span,.accessLink span,.accessLink small{min-width:0;overflow-wrap:anywhere}
+#page .number:not(.sym){height:auto;min-height:38px;max-width:36%;line-height:1.16;padding-block:5px}
+#page .chips button,#page .quick button{height:auto;max-width:calc(100% - 8px);padding-block:4px}
+#page .chips button{min-height:32px}
+#page .wcOptions button{min-height:34px}
+#page .action span,#page .accessLink span{text-align:left}
+#page .accessLink{gap:8px}
+#page .accessLink small{flex:none;max-width:45%}
+#app .originActions [data-act="originEntry"]{flex-shrink:1;min-width:0}
+
+.mapLegend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px;padding:0}
+.mapLegend li{display:flex;align-items:center;gap:7px;line-height:1.4}
+.mapLegend .number.unavailable{background:#d4dede}
+#page .mapLegend .number:not(.sym){min-width:36px;min-height:26px;border-radius:8px;font-size:13px}

@@ -6,7 +6,8 @@ const pairs=require('./fixtures/route-pairs.json'),root=path.join(__dirname,'..'
 const w={};let t;
 const clock=time=>{t=Date.parse('2026-12-26T'+time+'+08:00')};
 clock('14:59:59');
-for(const src of ['floor.js','map.js']){
+require('../tools/load-event.cjs').loadEvent(w);
+for(const src of ['floor.js','map.js','routing.js']){
   Function('window','Date',fs.readFileSync(path.join(root,src),'utf8'))(w,{now:()=>t});
 }
 const M=w.MapCP,N=M.nav;N.init();

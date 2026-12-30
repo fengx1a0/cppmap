@@ -1,0 +1,22 @@
+{
+  "rows": [
+    {
+      "hall": 2, "key": "A",
+      "segments": [
+        {"x": 132, "y": 34, "count": 8, "step": 1.5, "dir": -1, "depth": 2.7},
+        {"x": 136, "y": 44.5, "count": 8, "step": -1.5, "dir": 1, "depth": 2.7}
+      ],
+      "zones": [{"end": 8, "name": "旅行与摄影"}, {"end": 16, "name": "图像叙事"}]
+    },
+    {
+      "hall": 7, "key": "H", "start": 8,
+      "segments": [
+        {"x": 100, "y": 37, "count": 12, "step": 2.5, "dir": 1, "horizontal": true, "depth": 3.2, "offset": 1.1}
+      ],
+      "zones": [{"end": 5, "name": "布艺与设计"}, {"end": 12, "name": "木作与手工书"}]
+    }
+  ],
+  "stamps": {"北区A03": "旅程印记", "南H12": "手作印记"},
+  "barriers": [{"hall": 3, "x": 143, "y": 48, "width": 1.2, "depth": 32}],
+  "places": []
+}

@@ -2,8 +2,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 global.window = global;
+require('../tools/load-event.cjs').loadEvent(window);
 require('../floor.js');
 require('../map.js');
+require('../routing.js');
 require('../drawing.js');
 require('../cards.js');
 const M = window.MapCP;

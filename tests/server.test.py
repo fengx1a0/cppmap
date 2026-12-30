@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,23 +39,41 @@ class ApiTest(unittest.TestCase):
             db.execute("DELETE FROM devices")
         db.close()
 
-    def request(self, rows=None, headers=None, path="/cpmap/api/sync", method="POST", body=None):
+    @contextmanager
+    def release(self, event, points):
+        with tempfile.TemporaryDirectory() as folder:
+            catalog = Path(folder)
+            (catalog / "event.txt").write_text(event + "\n", "ascii")
+            (catalog / "points.txt").write_text("\n".join(points) + "\n", "utf-8")
+            with records.Server(ORIGIN, self.db, 0, catalog_dir=catalog, expected_event=event) as server:
+                worker = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+                worker.start()
+                try:
+                    yield server
+                finally:
+                    server.shutdown()
+                    worker.join()
+
+    def request(self, rows=None, headers=None, path="/cpmap/api/sync", method="POST", body=None, server=None):
         options = {"Host": "map.example", "Origin": ORIGIN, "Authorization": AUTH,
                    "Content-Type": "application/json"}
         options.update(headers or {})
         if body is None:
             body = records.encode({"v": 1, "records": rows or {}}).encode()
-        client = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        server = server or self.server
+        client = http.client.HTTPConnection(*server.server_address, timeout=10)
         try:
             client.request(method, path, body=body, headers=options)
             response = client.getresponse()
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertEqual(response.getheader("X-CPMap-Event"), server.event)
             self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
             return response.status, json.loads(response.read())
         finally:
             client.close()
 
     def test_health_and_transport(self):
+        self.assertEqual(self.server.event, "CP33")
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertEqual(self.request(path="/cpmap/api/health", method="GET"), (200, {"ok": True}))
         self.assertEqual(self.request(method="GET")[0], 404)
@@ -64,6 +83,60 @@ class ApiTest(unittest.TestCase):
                 records.Server(origin, self.db, 0)
         with records.Server("http://127.0.0.1:3333", self.db, 0):
             pass
+
+    def test_event_switch_isolates_overlapping_points_uid_and_delayed_writes(self):
+        self.assertEqual(self.request({A: ROW})[0], 200)
+        sync = "/cpmap/api/sync"
+        route = sync + "/FAIR_2-A"
+        for path in (route, sync + "/CP33"):
+            self.assertEqual(self.request({A: [S4]}, path=path)[0], 404)
+
+        shared = [S2, 0, True, "新展会", "", ""]
+        updates = {A: shared, "NEW": ROW}
+        with self.release("FAIR_2-A", [A, "NEW"]) as fair:
+            self.assertEqual(fair.db_path, self.db.with_name("test.FAIR_2-A.sqlite3"))
+            self.assertEqual(self.request(server=fair, path="/cpmap/api/health", method="GET"),
+                             (200, {"ok": True}))
+            for path in (sync, sync + "/CP33", route.lower(), route + "/", route + "?x=1", sync + "/OTHER"):
+                self.assertEqual(self.request({A: [S4]}, server=fair, path=path)[0], 404)
+            self.assertEqual(self.request({A: ROW, B: ROW}, server=fair, path=route)[0], 400)
+            with sqlite3.connect(fair.db_path) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM devices").fetchone()[0], 0)
+            db.close()
+            self.assertEqual(self.request(server=fair, path=route)[1]["records"], {})
+            self.assertEqual(self.request(updates, server=fair, path=route)[1]["records"], updates)
+
+        with self.release("OTHER", [A, "NEW"]) as other:
+            self.assertEqual(self.request({A: [S4]}, server=other, path=route)[0], 404)
+            self.assertEqual(self.request(server=other, path=sync + "/OTHER")[1]["records"], {})
+        with self.release("CP33", [A, B]) as legacy:
+            self.assertEqual(legacy.db_path, self.db)
+            self.assertEqual(self.request(server=legacy)[1]["records"], {A: ROW})
+        with self.release("FAIR_2-A", [A]) as reduced:
+            self.assertEqual(self.request(server=reduced, path=route)[1]["records"], {A: shared})
+            self.assertEqual(self.request({"NEW": [S4]}, server=reduced, path=route)[0], 400)
+        with self.release("FAIR_2-A", [A, "NEW"]) as restored:
+            self.assertEqual(self.request(server=restored, path=route)[1]["records"], updates)
+
+    def test_invalid_catalog_fails_before_opening_a_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            catalog = Path(folder)
+            path = catalog / "unused.sqlite3"
+            (catalog / "points.txt").write_text(A + "\n", "utf-8")
+            with self.assertRaises(FileNotFoundError):
+                records.Server(ORIGIN, path, 0, catalog_dir=catalog)
+            for event in ("", "X", "bad", "2FAIR", "A/../CP33", "A?", "AA\nBB", "A" * 25):
+                (catalog / "event.txt").write_text(event + "\n", "ascii")
+                with self.assertRaises(ValueError):
+                    records.Server(ORIGIN, path, 0, catalog_dir=catalog)
+            (catalog / "event.txt").write_text("FAIR\n", "ascii")
+            with self.assertRaises(ValueError):
+                records.Server(ORIGIN, path, 0, catalog_dir=catalog, expected_event="CP33")
+            for text in ("", "a\n\nb\n", "a\n \n", "a\na\n"):
+                (catalog / "points.txt").write_text(text, "utf-8")
+                with self.assertRaises(ValueError):
+                    records.Server(ORIGIN, path, 0, catalog_dir=catalog)
+            self.assertEqual(list(catalog.glob("*.sqlite3")), [])
 
     def test_isolation_and_auth(self):
         self.assertEqual(self.request({A: ROW}), (200, {"v": 1, "records": {A: ROW}}))
@@ -128,7 +201,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.request({A: [S4, 0, False, "", "", ""]})[1]["records"][A][0], S4)
 
     def test_maximum_catalog(self):
-        rows = {key: [S1, i, True, "🎏" * 60, S2, S3] for i, key in enumerate(records.POINTS)}
+        rows = {key: [S1, i, True, "🎏" * 60, S2, S3] for i, key in enumerate(self.server.points)}
         self.assertEqual(len(rows), 11586)
         self.assertEqual(self.request(rows), (200, {"v": 1, "records": rows}))
 

@@ -447,3 +447,11 @@ html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overflow
 #app.largeText #page .label>*{white-space:normal;overflow-wrap:anywhere}
 #app.largeText #page .chips button,#app.largeText #page .quick button,#app.largeText #page .filterbar button{min-height:38px;font-size:15px}
 #app.largeText :is(.accessSteps p,.accessNote,.accessStops p,.accessStops small){font-size:15px}
+
+/* Long event names and date ranges share the compact original badge. */
+.brandtext{max-width:100%;overflow:hidden;text-align:left;white-space:nowrap}
+.brand.longBrand .wordmark{font-style:normal;letter-spacing:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;transform:none;-webkit-text-stroke:0}
+.longBrand .edition{display:none}
+.venueName{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.venue i{flex-shrink:0}
+.venue{overflow:hidden}

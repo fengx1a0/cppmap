@@ -2,7 +2,7 @@
 
 欢迎用中文或英文提出问题与改进。先说明手机系统、浏览器版本、视口、前后台状态、定位或运动授权和复现路径。请区分合成测试、浏览器引擎、实体设备和场馆实测。隐私问题参见[安全说明](SECURITY.md)。
 
-1. 从 `main` 建立主题分支，每个变更尽量只解决一个问题。
+1. 换展相关的修改从 `模块分支` 建立主题分支，沿用正在发布的主线版本时从 `main` 开始。
 2. 修改定位或存储行为前先为可复现的问题补测试。保持位置与心愿日志隔离。更改分享字典或数据格式时先设计版本兼容和迁移策略。
 3. 使用锁文件安装开发依赖。提交前运行 `npm test`、`npm run build` 和 `npm run test:position`。界面或权限变更另跑 `npm run test:field`。
 4. 在合并请求中写明改动、验证方法、剩余风险。数值变化需给出同输入前后结果。仅提交有权分享并能按本仓库许可分发的内容，保留第三方来源及授权。
@@ -12,7 +12,7 @@ Contributions are welcome in English or Chinese. Keep changes focused, include r
 
 ## 本地预览 · Local preview
 
-`npm start` 用 Python 标准库构建并启动预览。也可以单独运行以下命令，端口被占用时修改 `--port`。
+`npm start` 用 Node.js 和 Python 标准库构建 CP33 并启动预览。换展时使用 `npm start -- --event demo26`。也可以单独运行以下命令，端口被占用时修改 `--port`。
 
 ```sh
 python3 tools/build.py
@@ -21,7 +21,7 @@ python3 -B tests/serve.py --preview --port 8787
 
 打开[本地地图](http://127.0.0.1:8787/cpmap/)或[定位自测页](http://127.0.0.1:8787/cpmap/check/)。服务只监听本机。按 Ctrl+C 停止时会清理预览用的临时备份数据库，浏览器里的心愿仍保留在原站点。
 
-The preview uses Python 3.10+ with SQLite. It listens on loopback. Stopping the server clears its temporary backup database. Wish lists in browser storage remain on the original site.
+The preview uses Node.js 22.2+ and Python 3.10+ with SQLite. It listens on loopback. Stopping the server clears its temporary backup database. Wish lists in browser storage remain on the original site.
 
 ## 构建与复验 · Build and test
 
@@ -39,6 +39,7 @@ npm run test:position
 
 | 范围 / Scope | 命令 / Commands |
 | --- | --- |
+| 换展与离线版本 / Event switching | `npm run check:event -- demo26` · `npm run test:events:mobile` |
 | 手机布局与系统选择 / Mobile UI | `npm run test:mobile` · `npm run test:system` |
 | 路网与起点 / Routing | `npm run test:routes` · `npm run test:origin` |
 | 心愿路线 / Multi-stop routes | `npm run test:trips` · `npm run test:route-exchange` |
@@ -58,11 +59,15 @@ Browser tests use mobile viewports and synthetic inputs. [Field measurements](do
 | 模块 | 职责 |
 | --- | --- |
 | `index.html`、`boot.js`、`sw.js`、`tools/build.py` | 启动、单文件打包、版本校验和离线缓存 |
-| `floor.js`、`map.js`、`event.js` | 八馆平面、点位、搜索、路网和场次规则 |
+| `venues/necc.json`、`floor.js`、`geo.js` | 常设设施、八馆建筑、门柱与地理配准 |
+| `events/<slug>/`、`event.js`、`access.js` | 每场数据、展期、票种、入场图及停车 |
+| `map.js`、`routing.js` | 点位、搜索、命中边界、通行限制与路网 |
+| `tools/load-event.cjs`、`tools/check-*.cjs`、`tools/places.py` | 数据合并、校验和点位目录生成 |
+| `tools/measure/`、`tools/new_event.py` | 离线量点页和场次模板 |
 | `drawing.js`、`cards.js`、`app.js` 与样式 | 手势、键盘、地图标注、地点及路线卡 |
-| `geo.js`、`direction.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
+| `direction.js`、`location.js`、`motion.js`、`tracker.js`、`navigation-ui.js` | 位置、方向、步数、路线匹配和估算提示 |
 | `store.js`、`wishes.js`、`server/` | 心愿单、文字码、本机记录和可选备份 |
 | `trip-planner.js`、`trip.js`、`trip.css` | 心愿地点排序、逐站导航和路线卡片 |
 | `tools/field/`、`tests/`、`deploy/` | 手机自测、自动回归和发布脚本 |
 
-构建产物为 `dist/index.html`、`dist/sw.js` 和 `dist/check/index.html`。核对[线上构建](docs/releases/v1.7.0.md)、[部署与回退手册](deploy/README.md)和[备份接口](server/README.md)。[HTTP 入口](http://111.229.150.20/cpmap/)支持手动规划，定位和离线重开请用 [HTTPS 地图](https://111.229.150.20/cpmap/)。
+构建会生成三个公开资源和 `dist/server/` 下的本场备份目录。详见[换展指南](docs/events.md)、[部署与回退手册](deploy/README.md)和[备份接口](server/README.md)。[v1.7.0 校验值](docs/releases/v1.7.0.md)对应历史正式版。模块分支的程序和资源哈希会随构建改变。

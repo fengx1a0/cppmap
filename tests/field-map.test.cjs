@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const libs = {};
-for (const name of ['floor.js', 'map.js', 'tools/field/doors.js']) {
+require('../tools/load-event.cjs').loadEvent(libs);
+for (const name of ['floor.js', 'map.js', 'routing.js', 'tools/field/doors.js']) {
   Function('window', readFileSync(join(__dirname, '..', name), 'utf8'))(libs);
 }
 

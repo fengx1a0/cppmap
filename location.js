@@ -16,7 +16,10 @@
     const android=/\b(Android|Adr)\b/i.test(ua)||/^Android$/i.test(hint)||/^Android$/i.test(platform);
     return ios===android?'':ios?'ios':'android';
   }
+  // The OS preference follows the device. A remembered position belongs
+  // only to the current event and browser tab.
   const systemKey='cpmap.nav.system.v1';
+  const fixKey='cpmap.'+(W.CPEvent?.id??'CP33').toLowerCase()+'.lastfix.1';
   const refreshEvery=3000;
   const originTimeout=8000;
   const calibrationTimeout=5000;
@@ -63,7 +66,6 @@
       },
       on:false,guiding:false,follow:false,motion:'off',compass:'off',canOrient:orientationEvents,
       track:null,denied:false,waiting:false,hasSignal:false,arrival:false};
-    const key='cpmap.cp33.lastfix.1';
     // A later conflicting report invalidates reuse as a current origin,
     // while navigation may still display the previous fix as "last".
     let pageFix,reusable=false,originRequest=null;
@@ -116,7 +118,7 @@
       try{
         // A newly acquired fix also works when session storage is disabled.
         // An explicit null prevents a failed removal from reviving a denied fix.
-        const fix=pageFix===undefined?JSON.parse(W.sessionStorage.getItem(key)):pageFix;
+        const fix=pageFix===undefined?JSON.parse(W.sessionStorage.getItem(fixKey)):pageFix;
         if(fix && !tracker.restore(fix,Date.now()))keep(null);
       }catch(_){}
     }
@@ -124,8 +126,8 @@
       pageFix=fix?{...fix,p:fix.p.slice()}:null;
       reusable=!!pageFix;
       try{
-        if(fix)W.sessionStorage.setItem(key,JSON.stringify(fix));
-        else W.sessionStorage.removeItem(key);
+        if(fix)W.sessionStorage.setItem(fixKey,JSON.stringify(fix));
+        else W.sessionStorage.removeItem(fixKey);
       }catch(_){}
     }
     function originPoint(fix){

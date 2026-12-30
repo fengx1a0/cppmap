@@ -4,7 +4,8 @@
 const { readFileSync } = require('node:fs');
 const { pose, makeNoise } = require('./replay-position.cjs');
 const window = {};
-for (const name of ['geo', 'floor', 'map', 'motion', 'tracker', 'direction']) {
+require('./load-event.cjs').loadEvent(window);
+for (const name of ['floor', 'map', 'routing', 'geo', 'motion', 'tracker', 'direction']) {
   Function('window', readFileSync(require.resolve('../' + name + '.js'), 'utf8'))(window);
 }
 const { MapCP: map, HallKit, CPGeo: geo, CPMotion, CPDirection, CPTracker } = window;

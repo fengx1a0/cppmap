@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const {loadEvent,bootSource} = require('../tools/load-event.cjs');
 const { runInNewContext } = require('node:vm');
 
-const source = readFileSync(require.resolve('../boot.js'), 'utf8');
+const source = bootSource();
 function page() {
   const elements = {}, listeners = {};
   const events = {
@@ -104,7 +104,7 @@ test('独立指引覆盖本届所有票种和入口、八馆、医疗、寄存�
   listeners.DOMContentLoaded();
   const guide = el.simpleGuide.innerHTML;
   const window = {};
-  runInNewContext(readFileSync(require.resolve('../event.js'), 'utf8'), { window });
+  loadEvent(window);
   for (const [ticket, destination] of Object.values(window.CPEvent.accessTypes)) {
     const line = guide.split('<br>').find(item => item.includes(ticket + ' · '));
     assert.ok(line?.includes(destination), ticket);

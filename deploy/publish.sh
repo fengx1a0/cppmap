@@ -1,21 +1,71 @@
 #!/bin/sh
 # Run after the initial host and certificate setup in deploy/README.md.
 set -eu
-host=${1:?Usage: deploy/publish.sh user@ssh-host [public-host]}
+usage() {
+    echo "Usage: deploy/publish.sh [--event slug] user@ssh-host [public-host]" >&2
+    echo "       deploy/publish.sh --check [--event slug]" >&2
+    exit 2
+}
+host='' public='' slug='' check=no
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --event)
+            [ "$#" -ge 2 ] && [ -z "$slug" ] && [ -n "$2" ] || usage
+            slug=$2
+            shift ;;
+        --check) check=yes ;;
+        -*|'') usage ;;
+        *)
+            if [ -z "$host" ]; then host=$1
+            elif [ -z "$public" ]; then public=$1
+            else usage; fi ;;
+    esac
+    shift
+done
+slug=${slug:-cp33}
+case "$slug" in *[!a-z0-9_-]*|[!a-z]*) usage ;; esac
+if [ "$check" = yes ]; then
+    [ -z "$host" ] || usage
+    public=map.example
+else
+    [ -n "$host" ] || usage
+fi
 case "$host" in -*|*[!A-Za-z0-9_.@-]*) echo "Invalid SSH destination" >&2; exit 2;; esac
-public=${2:-$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}')}
-case "$public" in ''|[.-]*|*[!A-Za-z0-9.-]*|*..*|*.) echo "Use an IPv4 address or DNS name" >&2; exit 2;; esac
-public=$(printf '%s' "$public" | tr A-Z a-z)
 cd "$(dirname "$0")/.."
-python3 tools/build.py
 pack=$(mktemp -d)
 trap 'rm -rf "$pack"' EXIT
+python3 -B tools/build.py --event "$slug" --out "$pack/build"
+event=$(python3 -B - "$slug" "$pack/build" <<'VERIFY'
+from pathlib import Path
+import hashlib
+import json
+import sys
+from server.records import load_catalog
+
+slug, out = sys.argv[1], Path(sys.argv[2])
+event, points = load_catalog(out / "server", expected_event=slug.upper())
+source = json.loads((Path("events") / slug / "event.json").read_text("utf-8-sig"))
+page = (out / "index.html").read_bytes()
+if source.get("demo") or b'<meta name="cpmap-demo"' in page:
+    raise SystemExit("Demo events are for local preview only")
+if source["id"] != event or f'<meta name="cpmap-event" content="{event}">'.encode() not in page:
+    raise SystemExit("Map and backup catalog events differ")
+if hashlib.sha256(page).hexdigest() not in (out / "sw.js").read_text("utf-8"):
+    raise SystemExit("Map and offline worker differ")
+if event == "CP33" and points != load_catalog()[1]:
+    raise SystemExit("Unexpected change to the CP33 backup catalog")
+print(event)
+VERIFY
+)
+public=${public:-$(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}')}
+case "$public" in ''|[.-]*|*[!A-Za-z0-9.-]*|*..*|*.) echo "Use an IPv4 address or DNS name" >&2; exit 2;; esac
+public=$(printf '%s' "$public" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 mkdir -p "$pack/cpmap/check" "$pack/server" "$pack/deploy"
-cp dist/index.html dist/sw.js "$pack/cpmap/"
-cp dist/check/index.html "$pack/cpmap/check/"
-cp server/records.py server/points.txt "$pack/server/"
+cp "$pack/build/index.html" "$pack/build/sw.js" "$pack/cpmap/"
+cp "$pack/build/check/index.html" "$pack/cpmap/check/"
+cp server/records.py "$pack/build/server/points.txt" "$pack/build/server/event.txt" "$pack/server/"
 for file in nginx.conf cpmap-records.service; do
-    sed "s/__PUBLIC_HOST__/$public/g" "deploy/$file" > "$pack/deploy/$file"
+    sed -e "s/__PUBLIC_HOST__/$public/g" -e "s/__EVENT_ID__/$event/g" "deploy/$file" > "$pack/deploy/$file"
 done
 (
     cd "$pack"
@@ -41,9 +91,16 @@ PACK
     shasum -a 256 "$@" > files.sha256
 )
 version=$(shasum -a 256 "$pack/files.sha256" | cut -c1-16)
+COPYFILE_DISABLE=1 tar --format=ustar -C "$pack" -cf "$pack/release.tar" cpmap server deploy files.sha256
+if [ "$check" = yes ]; then
+    mkdir "$pack/check"
+    tar -C "$pack/check" -xf "$pack/release.tar"
+    (cd "$pack/check" && shasum -a 256 -c files.sha256)
+    printf 'Verified local package for %s\n' "$event"
+    exit 0
+fi
 elevate=$(ssh "$host" 'if test "$(id -u)" != 0; then sudo -n true && printf "sudo -n "; fi')
 case "$elevate" in ''|'sudo -n ') ;; *) exit 1;; esac
-COPYFILE_DISABLE=1 tar --format=ustar -C "$pack" -cf "$pack/release.tar" cpmap server deploy files.sha256
 stage=$(ssh "$host" "${elevate}mktemp -d /srv/cpmap/releases/.incoming-$version.XXXXXX")
 case "$stage" in
     /srv/cpmap/releases/.incoming-"$version".[a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]) ;;
@@ -68,12 +125,14 @@ else
     mv -T "$stage" "$release"
 fi
 old=$(readlink current || true)
+event=$(cat "$release/server/event.txt")
 conf=/etc/nginx/sites-available/cpmap
 unit=/etc/systemd/system/cpmap-records.service
 # Keep the backup process serving in-flight writes on map-only releases.
 same_backend=no
 same_nginx=no
 if cmp -s "$release/server/records.py" current/server/records.py &&
+   cmp -s "$release/server/event.txt" current/server/event.txt &&
    cmp -s "$release/server/points.txt" current/server/points.txt &&
    cmp -s "$release/deploy/cpmap-records.service" "$unit" &&
    systemctl is-enabled --quiet cpmap-records.service &&
@@ -133,8 +192,9 @@ fi
 check_health() {
     local status
     for n in 1 2 3 4 5 6; do
-        if status=$(curl --noproxy '*' --max-time 5 -fs -o "$prev/health" -w '%{http_code}' "$@") &&
-            test "$status" = 200 && test "$(cat "$prev/health")" = '{"ok":true}'; then return 0; fi
+        if status=$(curl --noproxy '*' --max-time 5 -fs -D "$prev/headers" -o "$prev/health" -w '%{http_code}' "$@") &&
+            test "$status" = 200 && test "$(cat "$prev/health")" = '{"ok":true}' &&
+            tr -d '\r' < "$prev/headers" | grep -Fxiq "X-CPMap-Event: $event"; then return 0; fi
         sleep 1
     done
     echo 'Backup health check failed' >&2
@@ -143,6 +203,20 @@ check_health() {
 check_health http://127.0.0.1:19163/cpmap/api/health
 if test "$same_nginx" != yes; then systemctl reload nginx; fi
 check_health --resolve "$public:443:127.0.0.1" "https://$public/cpmap/api/health"
+# A credential-free probe must reach this event's auth check without writing.
+check_sync() {
+    local status sync_path=/cpmap/api/sync
+    if test "$event" != CP33; then sync_path="$sync_path/$event"; fi
+    for n in 1 2 3 4 5; do
+        if status=$(curl --noproxy '*' --max-time 5 -sS --resolve "$public:443:127.0.0.1" \
+            -H "Origin: https://$public" --data '' -o /dev/null -w '%{http_code}' "https://$public$sync_path") &&
+            test "$status" = 401; then return 0; fi
+        sleep 1
+    done
+    echo "Backup route check failed for $sync_path" >&2
+    return 1
+}
+check_sync
 verify_public_file() {
     local scheme=$1 port=$2 item=$3 expected=$4 encoding=${5:-identity}
     # A graceful reload leaves previous workers serving a few connections.
@@ -164,5 +238,5 @@ verify_public_file https 443 'check/' "$release/cpmap/check/index.html"
 verify_public_file https 443 'check/' "$release/cpmap/check/index.html.gz" gzip
 trap - ERR
 rm -rf "$prev"
-printf '\nVerified %s (previously %s)\n' "$release" "$old"
+printf '\nVerified %s for %s (previously %s)\n' "$release" "$event" "$old"
 REMOTE

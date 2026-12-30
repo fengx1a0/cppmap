@@ -1,0 +1,177 @@
+{
+  "id": "CP33",
+  "name": "COMICUP 33 · 上海",
+  "brand": "CP33",
+  "venue": "necc",
+  "dates": [
+    "2026-12-26",
+    "2026-12-27"
+  ],
+  "defaultEntry": "normal",
+  "halls": [
+    {
+      "id": 1,
+      "name": "同人壹馆",
+      "title": "同人馆",
+      "blurb": "罗德岛、阿特拉斯、创摊、原创游戏",
+      "shortName": "同人",
+      "badge": "同人"
+    },
+    {
+      "id": 2,
+      "name": "同人贰馆",
+      "title": "同人馆",
+      "blurb": "蓝色彼岸花、排球少年、燕云十六声",
+      "shortName": "同人",
+      "badge": "同人"
+    },
+    {
+      "id": 3,
+      "name": "同人叁馆",
+      "title": "同人馆",
+      "blurb": "蝴蝶蓝的世界、乐元素、国产动画影视",
+      "shortName": "同人",
+      "badge": "同人"
+    },
+    {
+      "id": 4,
+      "name": "同人肆馆",
+      "title": "同人馆",
+      "blurb": "欧美联盟、临空市、电子游戏衍生",
+      "shortName": "同人",
+      "badge": "同人"
+    },
+    {
+      "id": 5,
+      "name": "企业伍馆",
+      "title": "企业馆",
+      "blurb": "哔哩哔哩、第五人格、更衣室",
+      "shortName": "企业",
+      "badge": "企业 B"
+    },
+    {
+      "id": 6,
+      "name": "企业陆馆",
+      "title": "企业馆",
+      "blurb": "明日方舟、最终幻想14、寄包处",
+      "shortName": "企业",
+      "badge": "企业 A"
+    },
+    {
+      "id": 7,
+      "name": "入场缓冲区",
+      "title": "普票入场",
+      "blurb": "常服普票检票及排队",
+      "shortName": "普票入口",
+      "badge": "普票入场",
+      "anchor": "normal"
+    },
+    {
+      "id": 8,
+      "name": "同人捌馆",
+      "title": "同人馆",
+      "blurb": "米哈游、罗小黑战记、第五人格",
+      "shortName": "同人",
+      "badge": "同人"
+    }
+  ],
+  "flow": {
+    "oneWay": [
+      {
+        "hall": 7,
+        "door": 1
+      }
+    ],
+    "queues": [
+      7
+    ],
+    "westClose": "15:00"
+  },
+  "mapLabels": [
+    {
+      "id": "north",
+      "text": "北广场",
+      "line": "17",
+      "lineColor": "#b17566"
+    },
+    {
+      "id": "west",
+      "text": "西广场",
+      "line": "2",
+      "lineColor": "#62ad43"
+    },
+    {
+      "id": "cos",
+      "text": "东登录厅"
+    },
+    {
+      "id": "south",
+      "text": "南广场"
+    },
+    {
+      "id": "SW",
+      "text": "西南出口",
+      "overview": false
+    }
+  ],
+  "aliases": {
+    "任天堂": "任天街",
+    "b站": "bilibili",
+    "哔站": "bilibili",
+    "哔哩哔哩": "bilibili",
+    "ba": "蔚蓝档案",
+    "方舟": "明日方舟",
+    "明日方舟": "罗德岛",
+    "arknights": "明日方舟",
+    "原": "原神",
+    "米哈游": "mihoyo",
+    "mihoyo": "米哈游",
+    "崩坏星穹铁道": "崩铁",
+    "星铁": "崩铁",
+    "星穹铁道": "崩铁",
+    "崩坏": "崩铁",
+    "崩三": "崩坏3",
+    "pjsk": "世界计划",
+    "es": "偶像梦幻祭",
+    "ff14": "最终幻想",
+    "vocaloid": "术力口",
+    "初音": "vocaloid",
+    "全职高手": "蝴蝶蓝",
+    "全职": "蝴蝶蓝",
+    "咒回": "咒术回战",
+    "排球": "排球少年",
+    "eva": "新世纪福音战士",
+    "新世纪福音战士": "eva",
+    "第五": "第五人格",
+    "p5": "女神异闻录5",
+    "索尼": "sony"
+  },
+  "categories": {
+    "booth": "同人摊",
+    "biz": "企业摊",
+    "creator": "创摊"
+  },
+  "codeAliases": {
+    "原游": "原创游戏",
+    "创摊": "创",
+    "企创": "创"
+  },
+  "groups": {
+    "创摊": {
+      "kind": "creator",
+      "name": "创摊"
+    },
+    "原创游戏": {
+      "kind": "creator",
+      "name": "原创游戏"
+    },
+    "企创": {
+      "kind": "creator",
+      "name": "创摊"
+    }
+  },
+  "guideServices": [
+    "医疗点 · 3.1 与 4.1 馆间通道",
+    "人工寄存 · 6.1 馆寄包处"
+  ]
+}

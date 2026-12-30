@@ -1,10 +1,20 @@
 'use strict';
 
 const version = '__RELEASE__';
-const cacheName = 'cpmap-' + version;
 const root = new URL('./', self.location.href);
 const home = new URL('index.html', root);
+const eventId = '__EVENT_ID__';
+// Keep the original cache key for CP33. A second map on the same origin
+// must not evict a different event or a different service worker scope.
+const prefix = cpmapCachePrefix(eventId, root.pathname);
+const cacheName = prefix + version;
 const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+
+// A cache may exist before this worker controls a page, or survive a
+// temporary switch to another event. Confirm ownership over a private port.
+self.addEventListener('message', event => {
+  if (event.data === 'cpmap-cache-name' && event.ports[0]) event.ports[0].postMessage(cacheName);
+});
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -23,7 +33,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key !== cacheName && /^cpmap-[a-f0-9]{16}$/.test(key)) await caches.delete(key);
+      if (key !== cacheName && key.startsWith(prefix) && /^[a-f0-9]{16}$/.test(key.slice(prefix.length))) await caches.delete(key);
     }
     await self.clients.claim();
   })());

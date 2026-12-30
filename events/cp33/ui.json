@@ -1,0 +1,26 @@
+{
+  "about": "非官方地图，按双日场地图、展商名录和入场路线图整理。",
+  "searchTerms": ["贰T69", "捌I31", "CPS03", "创摊", "林塞街道", "集章", "卫生间", "寄存", "肯德基"],
+  "emptyTerms": ["1A01", "8.1 馆", "CPS75", "卫生间"],
+  "commonPlaces": ["normal", "cos", "vip", "hub", "west", "north", "bag", "med"],
+  "routePlaces": ["hub", "normal", "cos", "vip", "nh33", "ex33", "pro33", "bag", "west", "north", "info2", "med"],
+  "accessTerms": ["普票", "邀请函", "专业观众"],
+  "parkingTerms": ["P2", "P16"],
+  "parkingLabel": "P2 · P16",
+  "expoOrder": [6, 5, 4, 8],
+  "expoPriority": ["CPS"],
+  "bagNote": "6.1 馆可人工寄存，馆间自助柜位置仅作示意。",
+  "stampNote": "连摊可能共用一枚章。",
+  "stampTarget": "CPB87",
+  "pendingExpo": "CPB85",
+  "pendingNote": "场地图有 CPB85，企业展商表未列名称。",
+  "hallDetails": {
+    "1": { "terms": ["创摊", "原创游戏"] },
+    "5": { "blurb": "企业展区、游戏互动、更衣室" },
+    "6": { "blurb": "企业展区、明日方舟、寄包" },
+    "7": {
+      "title": "常服普票 · 入场缓冲区",
+      "blurb": "经南广场绕至 7.1 馆外侧。导航起点在检票后。"
+    }
+  }
+}

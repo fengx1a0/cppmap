@@ -84,7 +84,8 @@ function doorSymbols(pgm, halls) {
 
 function evaluate(pgm) {
   const window = {};
-  for (const file of ['floor.js', 'map.js', 'geo.js']) {
+  require('./load-event.cjs').loadEvent(window);
+  for (const file of ['floor.js', 'map.js', 'routing.js', 'geo.js']) {
     Function('window', readFileSync(join(__dirname, '..', file), 'utf8'))(window);
   }
   const { CPGeo: geo, MapCP: map } = window;

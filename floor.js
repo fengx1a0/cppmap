@@ -1,4 +1,4 @@
-// CP33 一层平面图。原点在中央广场，向图右为 x 正向，向图下为 y 正向，单位为米。
+// 国家会展中心（上海）一层平面图。原点在中央广场，向图右为 x 正向，向图下为 y 正向，单位为米。
 (function () {
   'use strict';
 
@@ -20,15 +20,22 @@
     return [1, -1].map(s => axes.find(axis => cos(axis.a - a - s * eighth) > .9999));
   }
 
-  // 西步道每天北京时间 15:00 开始分流，午夜恢复。两侧步道始终保留。
+  const { flow, halls: eventHalls } = window.CPEvent;
+  const inactive = new Set(eventHalls.flatMap((h, id) => id && !h.active ? [id] : []));
+  const isClosedHall = id => inactive.has(id);
+  // 西步道按本场设定的北京时间分流，午夜恢复。两侧固定隔墙始终保留。
+  const time = flow.westClose;
+  const [hours, minutes] = time ? time.split(':').map(Number) : [];
+  const closeAt = time == null ? null : (hours * 60 + minutes) * 60000;
   const westFlow = {
+    enabled: time != null, time, closeAt,
     outer: 209, inner: 114, side: 16.55, gate: -86.25, half: 17.55,
-    closed() { return (Date.now() + 28800000) % 86400000 >= 54000000; },
+    closed() { return this.enabled && (Date.now() + 28800000) % 86400000 >= closeAt; },
     crosses(a, b) {
-      if ((a[0] < this.gate) === (b[0] < this.gate)) return false;
+      if (!this.enabled || (a[0] < this.gate) === (b[0] < this.gate)) return false;
       return abs(a[1] + (b[1] - a[1]) * (this.gate - a[0]) / (b[0] - a[0])) <= this.half + .55;
     },
-    near(x, y, r) { return abs(x - this.gate) < r + .105 && abs(y) < this.half + r; },
+    near(x, y, r) { return this.enabled && abs(x - this.gate) < r + .105 && abs(y) < this.half + r; },
     seam(d) { return !!d && (d.edge >= 3 || d.edge === 2 && d.u < 105); }
   };
 
@@ -52,6 +59,7 @@
     }
   }
   function clear(x, y, r = .265) {
+    if (inactive.size && isClosedHall(zoneAt(x, y))) return false;
     if (bodyAt(x, y) || westFlow.near(x, y, r) && westFlow.closed()) return false;
     const nearby = cells.get(cell(x) + cell(y) * 8192);
     if (!nearby) return true;
@@ -203,7 +211,7 @@
 
   // 展位与柱或隔墙相交时，保留可用面积最大的矩形。
   function fitBooth(o, p) {
-    if (p.k === 'creator' && p.id !== '原创游戏04') return;
+    if (p.fit === false) return;
     let l = p.u - p.w * .5, r = l + p.w, t = p.v - p.d * .5, b = t + p.d;
     for (const [x, y, width, depth = width] of o.cols.concat(o.partitions)) {
       const w = width / 2 + .11, d = depth / 2 + .11;
@@ -276,9 +284,10 @@
 
     // 摊位使用分馆图坐标，纵轴始终朝图纸下方。
     const sheet = world.local(...rotate(m.a, 110, m.s > 0 ? 15 : -121), m.a);
+    for (const barrier of m.barriers || []) sheet.rect(...barrier);
     for (const r of m.racks) {
       const angle = r.hor ? (r.dir > 0 ? 0 : PI) : -r.dir * PI / 2;
-      sheet.local(r.x, r.y, angle).rect(0, -.834, r.d, 2.26);
+      sheet.local(r.x, r.y, angle).rect(0, -(r.offset ?? .834), r.d, r.depth ?? 2.26);
     }
     for (const b of m.stands) {
       const dx = m.ca * b.at[0] + m.sa * b.at[1] - 110 - b.u;
@@ -287,14 +296,17 @@
       const angle = turned ? (dx > 0 ? -PI / 2 : PI / 2) : (dy < 0 ? PI : 0);
       sheet.local(b.u, b.v, angle).rect(0, 0, (turned ? b.d : b.w) - .12 + .1, (turned ? b.w : b.d) - .12 + .1);
     }
-    if (m.id === 7) {
-      // 7.1 检票与蛇形排队区，在柱位处断开。
+    m.queueRails = [];
+    if (flow.queues.includes(m.id)) {
+      // 检票与蛇形排队区，在柱位处断开。
       for (let j = 0; j < 17; j++) {
         const x = 98 + 5.35 * j;
-        if (abs(x - 126) < 1.6 || abs(x - 162) < 1.6) continue;
         for (const [start, end] of [[9, 45], [62, 97]]) {
           const a = start + (j % 2) * 3.7, b = end - (1 - j % 2) * 3.7;
-          sheet.rect(x, (a + b) / 2, .205, b - a);
+          if (m.cols.some(([u, v]) => abs(x - u) < 1.6 && v >= a && v <= b)) continue;
+          const rail = [x, (a + b) / 2, .205, b - a];
+          m.queueRails.push(rail);
+          sheet.rect(...rail);
         }
       }
       for (let i = 0; i < 12; i++) {
@@ -554,8 +566,12 @@
     wings.forEach(gallery);
     axes.forEach(lobby);
   }
+  function walkableWorld(x, y) {
+    const zone = zoneAt(x, y);
+    return zone > 0 && !isClosedHall(zone);
+  }
   window.HallKit = {
     profile, fitBooth, prepare, axes, wings, sideDoors, westFlow, cores, diamonds, retailBays, byLandmark,
-    ground: { obstacles, clear }, zoneAt, walkableWorld: (x, y) => zoneAt(x, y) > 0
+    ground: { obstacles, clear }, zoneAt, walkableWorld, isClosedHall
   };
 })();

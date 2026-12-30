@@ -1,9 +1,12 @@
-# CP33 心愿备份
+# 分场心愿备份
 
 默认只在本机保存。用户主动开启云备份后，浏览器用安全随机数生成 128 位设备编号（UID）和独立的 256 位凭证。UID 对应一份备份，不用于识别自然人。浏览器将凭证保存在当前来源下，服务端保存 UID、凭证摘要和心愿记录，可读取备份的备注。分享码不携带凭证。不同浏览器、不同主机以及 HTTP 和 HTTPS 各有独立的本地存储。
 
+一个站点一次服务一场展会。展会 ID 为 2 至 24 个字符，以大写英文字母开头，其余可用大写英文字母、数字、短横线和下划线。每场展会使用独立的 ID，即使复用场馆、摊位编号或日期也要换 ID。更新同一场的页面时保留 ID 和已有点位的含义。
+
 ## 本机优先
 
+- 本机清单、设备凭证和备份授权按展会隔离。存储键前缀为 `cpmap.<小写展会 ID>.v4.`。以下以 CP33 为例，它沿用原先的键名和旧版迁移逻辑。
 - 心愿和删除标记独立于 UID，离线或没有凭证时仍可编辑。浏览器用 `cpmap.cp33.v4.journal` 标记当前本机清单。这个随机标记只保存在本机，整理存储批次时保持不变。清除站点数据后，其他标签页会在下次读取时丢弃旧清单的缓存和未能写入的更改。
 - 凭证保存在 `cpmap.cp33.v4.device`。开启备份时，浏览器将 UID、首次开启版本和本机清单标记一起写入 `cpmap.cp33.v4.owner`，防止从其他清单复制的凭证和授权生效。未开启时 `owner` 只写固定值 `local`，不生成 UID。
 - UID 丢失、变更、凭证损坏或服务端返回 401、403 时，浏览器暂停同步，保留本机清单和删除结果。网络重连、重新打开、其他标签页和旧请求返回都不会恢复同步。点「新建云备份」后才会生成一套新凭证，按当前本机清单开始备份，旧副本保持不变。更换凭证后此浏览器无法再访问旧副本。
@@ -11,10 +14,11 @@
 
 ## 协议
 
-- `GET /cpmap/api/health` 返回 `{"ok":true}`。
-- `POST /cpmap/api/sync` 要求 `Origin` 和 `Host` 匹配配置的来源，使用 `Authorization: Bearer <设备编号>.<凭证>`，两段均为小写十六进制。首次有效请求注册设备。不要在日志、查询参数或分享链接中记录凭证。
-- 请求与成功响应均为 UTF-8 JSON，格式为 `{"v":1,"records":{}}`。请求上限 6 MiB。服务端在 SQLite 事务中校验凭证、合并修改并返回该设备的完整记录。仅有 UID 时返回 401，已登记 UID 的凭证不匹配时返回 403。空记录对象读取已有备份，不删除数据。
-- `records` 以 `points.txt` 中的本场 ID 为键。值为 `[创建版本, 批内序号, 已逛, 备注, 进度版本, 备注版本]`。备注最多 60 个 Unicode 码点。删除时只保留 `[删除版本]`。CPP 展品和其他场次留在本机。
+- `GET /cpmap/api/health` 返回 `{"ok":true}`，响应头 `X-CPMap-Event` 指明正在服务的展会 ID。
+- CP33 仅接受 `POST /cpmap/api/sync`。其他展会仅接受 `POST /cpmap/api/sync/<大写展会 ID>`。旧标签页或离线地图重连时若场次已变，服务器在校验凭证和写入前返回 404。本机清单和凭证保留，切回原场次后可继续同步。
+- 同步要求 `Origin` 和 `Host` 匹配配置的来源，使用 `Authorization: Bearer <设备编号>.<凭证>`，两段均为小写十六进制。首次有效请求注册设备。不要在日志、查询参数或分享链接中记录凭证。
+- 请求与成功响应均为 UTF-8 JSON，格式为 `{"v":1,"records":{}}`。请求上限 6 MiB。服务端在 SQLite 事务中校验凭证、合并修改并返回该设备在当前点位表中的全部记录。临时移除点位会隐藏相应记录，恢复原表后仍可读取。仅有 UID 时返回 401，已登记 UID 的凭证不匹配时返回 403。空记录对象读取已有备份，不删除数据。
+- `records` 以本次构建的 `server/points.txt` 中的点位 ID 为键。值为 `[创建版本, 批内序号, 已逛, 备注, 进度版本, 备注版本]`。备注最多 60 个 Unicode 码点。删除时只保留 `[删除版本]`。CPP 展品和其他场次留在本机。
 - 版本为 12 位逻辑计数器和 16 位随机尾码拼接的小写十六进制串。新建时两项字段版本为空字符串。先按创建或删除版本取新记录，再对同一次收藏的进度和备注分别取较新版本。浏览器保留合并后的记录和删除标记，离线修改在下次联网时重放。
 
 ## 本机测试
@@ -26,10 +30,20 @@ node --test tests/store.test.cjs tests/wishes.test.cjs
 python3 -B tests/server.test.py -v
 ```
 
-单独调试服务时可运行以下命令。另一个终端可用 `curl http://127.0.0.1:19163/cpmap/api/health` 检查进程。
+预览整套站点时，使用同一构建目录中的页面与备份点位表。下面的示例使用演示数据和临时数据库。
+
+```sh
+preview=$(mktemp -d)
+python3 tools/build.py --event demo26 --out "$preview"
+python3 -B tests/serve.py --preview --root "$preview"
+```
+
+单独调试服务时可运行以下命令。另一个终端可用 `curl -i http://127.0.0.1:19163/cpmap/api/health` 检查进程和场次。
 
 ```sh
 CPMAP_ORIGIN=http://127.0.0.1:19163 CPMAP_DB="$(mktemp -d)/records.sqlite3" python3 -B server/records.py
 ```
 
-生产环境要求 HTTPS，服务仅绑定 `127.0.0.1`，`CPMAP_PORT` 默认 19163。部署时将 `records.py` 和 `points.txt` 放在同一目录，数据库默认保存在发布目录外的 `/var/lib/cpmap/records.sqlite3`。服务及反代配置见 [systemd 单元](../deploy/cpmap-records.service) 和 [Nginx 配置](../deploy/nginx.conf)。
+默认从 `records.py` 所在目录读取 `event.txt` 和 `points.txt`。直接运行仓库中的源码时，沿用 CP33 的原始点位表。调试其他展会可额外设置 `CPMAP_CATALOG="$preview/server"`。指定目录时必须同时提供两份构建产物。发布时 [systemd 单元](../deploy/cpmap-records.service) 还通过 `CPMAP_EVENT` 指定预期 ID，场次缺失或不一致会阻止启动。
+
+生产环境要求 HTTPS，服务仅绑定 `127.0.0.1`，`CPMAP_PORT` 默认 19163。`CPMAP_DB` 是 CP33 的原始数据库路径，默认 `/var/lib/cpmap/records.sqlite3`。其他展会在扩展名前自动插入 `.<大写展会 ID>`，例如 `records.FAIR_2-A.sqlite3`。切换展会保留所有数据库。部署和备份见[部署说明](../deploy/README.md)。

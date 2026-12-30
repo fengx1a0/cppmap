@@ -6,7 +6,8 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 
 const window = {};
-for(const file of ['floor.js','map.js','wishes.js'])
+require('../tools/load-event.cjs').loadEvent(window);
+for(const file of ['floor.js','map.js','routing.js','wishes.js'])
  Function('window',readFileSync(join(__dirname,'..',file),'utf8'))(window);
 const {MapCP,CPWish:{dictionary}} = window;
 const catalog = ids => Object.fromEntries(ids.map(id => [id,{id}]));

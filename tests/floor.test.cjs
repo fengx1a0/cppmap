@@ -11,7 +11,8 @@ function time(value) {
   now = Date.parse('2026-12-26T' + value + '+08:00');
 }
 time('11:00:00');
-for (const name of ['floor.js', 'map.js']) {
+require('../tools/load-event.cjs').loadEvent(window);
+for (const name of ['floor.js', 'map.js', 'routing.js']) {
   const source = readFileSync(join(__dirname, '..', name), 'utf8');
   Function('window', 'Date', source)(window, { now: () => now });
 }

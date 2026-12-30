@@ -290,7 +290,8 @@ function upgradeRoute(){
  const u=new URL('./',window.location.href);
  u.protocol='https:';
  const fields=[s.from?.id||'@here',s.to.id,s.preference];
- if(loc.mode!=='auto')fields.push(loc.mode);
+ if(loc.mode!=='auto'||window.CPEvent.id!=='CP33')fields.push(loc.mode);
+ if(window.CPEvent.id!=='CP33')fields.push(window.CPEvent.id);
  u.hash='walk='+fields.map(encodeURIComponent).join('&');
  window.location.assign(u.href);
 }
@@ -307,7 +308,9 @@ function restorePlanLink(){
  if(trips.restoreLink())return;
  if(!loc.secure||!location.hash.startsWith('#walk='))return;
  try{
-  const [a,b,p,mode]=location.hash.slice(6).split('&').map(decodeURIComponent);
+  const [a,b,p,mode,eventId,...extra]=location.hash.slice(6).split('&').map(decodeURIComponent);
+  // Older, unscoped walk links only exist for the original CP33 dictionary.
+  if(extra.length||(eventId??'CP33')!==window.CPEvent.id){notify('这条路线属于其他展会。');return}
   if((a==='@here'||M.index[a]?.id===a)&&b&&M.index[b]?.id===b&&/^[0-3]$/.test(p)){
    if((mode==='ios'||mode==='android')&&mode!==loc.mode)locating.selectSystem(mode,{temporary:true});
    push();s.from=a==='@here'?null:M.index[a];s.to=M.index[b];s.preference=Number(p);plan();
@@ -494,7 +497,7 @@ function fullK(){
 }
 function resize(){
  const oldW=v.vw,oldH=v.vh;
- layout();if(!accessBox.hidden)accessFit();
+ layout();if(!access.box.hidden)access.fit();
  if(s.mode==='search'||s.mode==='wishEdit'){invalidate();return}
 
  // A delayed keyboard dismissal can arrive after a compass tap or a pinch.
@@ -542,9 +545,27 @@ function focus(p,anim){
  if(p.members){
   fitPoints(p.members.map(function(q){return q.p}),r,s.mobile?94:120,21,anim);return
  }
- if(p.k==='booth')sc=clamp(Math.min(v.vw/20,v.vh/14),16,32);
- else if(p.k==='creator')sc=16;
- else if(p.w)sc=clamp(Math.min(v.vw/(p.w*2.4+10),v.vh/(p.d*2+12)),5.3,17);
+ if(p.w&&p.d){
+  // Fit both dimensions in the visible part of the map above the card.
+  const ceiling=p.k==='creator'?16:p.k==='booth'?28:17;
+  sc=clamp(Math.min(v.vw/(p.w*1.65+8),v.vh/(p.d*1.6+8)),.35,ceiling);
+  if(o&&o.count<80){
+   // A small island in a sparse hall needs a neighbouring reference. Frame
+   // the closest visible rack end or stand without shrinking to a city block.
+   const density=(x,y)=>Math.max(Math.abs(x-p.u)/(v.vw*.39),Math.abs(y-p.v)/(v.vh*.37));
+   let nearest=Infinity;
+   for(const other of o.stands)if(other!==p)nearest=Math.min(nearest,density(other.u,other.v));
+   for(const rack of o.racks){
+    const x=rack.hor?clamp(p.u,rack.x-rack.d/2,rack.x+rack.d/2):rack.x;
+    const y=rack.hor?rack.y:clamp(p.v,rack.y-rack.d/2,rack.y+rack.d/2);
+    nearest=Math.min(nearest,density(x,y));
+   }
+   sc=Math.min(sc,Math.max(3.5,1/nearest))
+  }
+ }else if(p.k==='booth'){
+  const scale=Math.min(v.vw/20,v.vh/14);
+  sc=Math.min(clamp(scale,16,32),v.vw/((p.pitch||1)+3),v.vh/((p.depth||2.26)+3));
+ }
  else if(p.k==='center'){sc=clamp(Math.min(v.vw/215,v.vh/175),1.82,6)}
  else if(p.k==='entry'||p.k==='leave'||p.k==='road'||p.k==='medical'){sc=clamp(Math.min(v.vw/136,v.vh/115),2.02,4.5);r=0}
  setView(x,y,sc,r,anim)
@@ -631,8 +652,8 @@ function render(keep){
  if(s.mode!=='search')search.blur();
  if(search.value!==s.query)search.value=s.query;
  $('clear').hidden=!s.query;
- search.placeholder=s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':'搜索摊号、街道、展商';
- search.setAttribute('aria-label',s.choosing?search.placeholder:search.placeholder+'或服务');
+ search.placeholder=s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':ui.placeholder;
+ search.setAttribute('aria-label',s.choosing?search.placeholder:ui.searchLabel);
  layout();
  if(s.mode==='wishEdit'&&wantFit&&!M.screen.editing())overview(false);
  var c=page.querySelector('.scroller');if(c&&keep)c.scrollTop=scrollTop;
@@ -770,163 +791,15 @@ function switchTab(key){
  render();if(!same||wantFit)overview(!same)
 }
 
-// The perimeter is a schematic of the supplied CP33 plan, separate from indoor routing.
-var accessBox=$('cpAccess'),accessId='normal',accessStart='west',accessBack=null,accessPark=false;
-const {accessTypes,accessStops}=window.CPEvent;
-function accessPlan(){
- var k=accessId,origin=accessStart;
- var west=[[103,183],[103,174],[65,136],[65,128],[105,88]];
- var north=[[122,29],[166,34],[162,58]];
- var sw=[[64,240],[135,311],[149,314],[166,303],[240,303],[258,315]];
- var turns={vip:[[232,63],[258,50],[282,51],[305,72],[292,85]],nh33:[[201,63],[201,83]],pro33:[[232,63],[261,49],[254,59]]};
- if(k==='normal'||k==='cos'){
-  if(origin==='drop20')return [];
-  var lead=origin==='drop5'?[[82,210]]:[[103,183],[103,192]];
-  return lead.concat([[64,228]],sw,k==='cos'?[[269,315],[338,246],[338,233],[317,209],[317,183],[293,183]]:[[262,310],[239,287]])
- }
- if(k==='ex33')return west.concat([[113,96]]);
- return (origin==='north'?north:west.concat([[142,51],[162,58]])).concat([[177,63]],turns[k])
-}
-function accessMap(){
- var k=accessId,ink=accessTypes[k][2],park=accessPark,pts=park?[]:accessPlan();
- var svg='<svg class="accessMap" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 402 345" role="img" aria-label="'+(park?'停车场与上下车点':accessTypes[k][0]+'入场示意 · '+accessTypes[k][1])+'">';
- function path(d,col,w){svg+='<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"/>'}
- function dot(x,y,r,f,b,w){svg+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+f+'" stroke="'+(b||'none')+'" stroke-width="'+(w||0)+'"/>'}
- function text(x,y,str,color,size,weight){svg+='<text text-anchor="middle" x="'+x+'" y="'+y+'" fill="'+color+'" font-size="'+size+'" font-weight="'+(weight||700)+'">'+str+'</text>'}
- function badge(x,y,title,w,c,fg){
-  svg+='<rect x="'+(x-w/2)+'" y="'+(y-10)+'" width="'+w+'" height="20" rx="6" fill="'+c+'"/>';
-  text(x,y+4,title,fg||'white',11.8)
- }
- var road='M58 40V324M345 74V315M78 322H345M49 21L166 34L162 58M201 34V320M14 183H380M103 183L103 173L63 134L63 126L140 49L175 62H232L259 48L281 49L339 107V135L307 168V199L340 234V246L270 316L257 317L239 304H167L148 316L133 313L62 242V228L103 191Z';
- path(road,'#d9e3e4',10);path(road,'#ffffff',8);
- path('M93 75L304 286M93 286L304 75','#fff',10);
- dot(201,183,38,'white','#e1e8e7',1.5);
- dot(201,183,28,'#e2efeb','#d3e6df',1);
- text(201,187,'中央广场','#447368',11);
- var labels=['4.1','3.1','1.1','2.1','5.1','6.1','8.1','7.1'];
- var targets={normal:['7.1'],vip:['1.1','2.1'],pro33:['2.1'],ex33:['3.1','4.1'],cos:[],nh33:[]};
- for(var i=0;i<4;i++){
-  var dx=i%2?-1:1,dy=i>=2?-1:1;
-  for(var j=0;j<2;j++){
-   var label=labels[2*i+j],active=!park&&targets[k].indexOf(label)>=0;
-   var poly=j?'M114 90L145 59L193 107V143L181 156Z':'M77 126L107 96L174 163L163 174H125Z';
-   var x=201+(j?-40:-78)*dx,y=183+(j?-78:-41)*dy;
-   svg+='<path d="'+poly+'" transform="translate('+(dx<0?402:0)+' '+(dy<0?366:0)+') scale('+dx+' '+dy+')" stroke-linejoin="round" stroke-width="1.6" stroke="'+(active?ink:'#b9cdcf')+'" fill="'+(active?ink:'#d5e3e4')+'"/>';
-   text(x,y+4,label,active?'#fff':'#3f5a68',16,800)
-  }
- }
- text(201,282,'南广场','#58717d',11);
- if(!park)text(201,49,'北广场','#58717d',11);
- if(!park&&accessStart==='north'){
-  badge(188,19,'10 号门',51,'#51697a');
-  text(90,49,'地下通道','#6a7984',10);
- }
- text(376,29,'N','#364f5f',11);path('M376 47V35L371 42M376 35L381 42','#364f5f',1.8);
- if(park){
-  badge(201,43,'P  北广场停车场',106,'#ffe391','#493a15');
-  badge(31,121,'P2',37,'#ffe391','#493a15');text(31,146,'接驳车','#364f5f',11);
-  badge(42,198,'天桥 · 6',63,'#51697a');
-  badge(358,183,'虹桥枢纽 →',81,'#51697a');
-  badge(337,290,'室外停车场',82,'#ffe391','#493a15');
-  dot(309,328,5,'#b44443');text(351,332,'20 号门','#963537',12);
-  dot(60,223,5,'#b44443');text(34,227,'5 号门','#963537',12);
-  [[4,53,276],[7,53,155],[8,53,103],[9,53,71],[10,181,24],[11,274,25],[13,347,88],[14,347,139],[16,347,221],[17,347,259],[19,384,309],[1,201,324],[2,144,327],[3,105,323]].forEach(function(q){
-   dot(q[1],q[2],8,'#46647b');text(q[1],q[2]+3.4,q[0],'white',9.5)
-  })
- }else{
-  if(pts.length){
-   var d='M'+pts.join('L');path(d,'white',8.5);path(d,ink,5);
-   var run=20;
-   pts.forEach(function(p,i){
-    if(!i)return;
-    var a=pts[i-1],dx=p[0]-a[0],dy=p[1]-a[1],dist=Math.hypot(dx,dy);
-    for(;run<dist-2;run+=34){
-     if(run<4||dist-run<5||i===pts.length-1&&dist-run<12)continue;
-     var x=a[0]+dx*run/dist,y=a[1]+dy*run/dist;
-     svg+='<path transform="translate('+x+' '+y+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')" d="M-3 -3.8 L2 0 L-3 3.8" stroke="'+ink+'" stroke-width="5" fill="none"/>';
-     svg+='<path transform="translate('+x+' '+y+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')" d="M-3 -3.8 L2 0 L-3 3.8" stroke="white" stroke-width="2.1" fill="none"/>'
-    }
-    run-=dist
-   });
-   dot(pts[0][0],pts[0][1],6,ink,'white',2);
-  }else{dot(303,326,6,ink,'white',2);badge(351,326,'20 号门',69,ink)}
-  var end={normal:[239,287,296,269,'普票入口',67],cos:[293,183,306,164,'东登录厅',72],vip:[292,85,334,65,'VIP 入口',68],ex33:[113,96,65,76,'展商入口',70],nh33:[201,83,201,103,'北登录厅 NH',89],pro33:[254,59,294,31,'2.1 馆货区',81]}[k];
-  dot(end[0],end[1],10,ink,'white',2);dot(end[0],end[1],3.6,'white');
-  badge(end[2],end[3],end[4],end[5],ink);
-  if(accessStart==='drop5')badge(41,207,'5 号门',56,ink);
-  if(k==='cos')text(367,223,'16 号门','#68407c',11)
- }
- if(park||accessStart==='west')badge(52,181,'2号线 · 5号口',89,'#20855e');
- if(park||accessStart==='north')badge(62,park?16:27,'17号线 · 15号口',107,'#984343');
- return svg+'</svg>'
-}
-function accessFit(){
- var wide=accessBox.clientWidth>=625&&accessBox.clientWidth>accessBox.clientHeight*1.13;
- accessBox.classList.toggle('accessWide',wide);
- accessBox.classList.toggle('accessShort',accessBox.clientHeight<(wide?455:785))
-}
-function accessDraw(){
- var k=accessId,item=accessTypes[k],park=accessPark,c=park?'#265568':item[2],btn=ui.btn;
- function tab(id,t,act,on){return btn(act,t,on?'active':'',id)}
- var title='<div class="accessTop"><div><strong>CP33</strong><b>入场指引</b><small>'+window.CPEvent.fullDate+'</small></div>'+btn('accessClose',ui.icon('x'),'','', '关闭入场指引')+'</div>';
- var tabs='<div class="accessSwitch">'+tab('route','入场路线','accessView',!park)+tab('park','停车与接驳','accessView',park)+'</div>';
- var options='<div class="accessOptions">'+Object.keys(accessTypes).map(function(id){return tab(id,accessTypes[id][0],'accessType',id===k)}).join('')+'</div>';
- var starts='<div class="accessStarts">'+item[3].map(function(id){return tab(id,accessStops[id],'accessOrigin',id===accessStart)}).join('')+'</div>';
- const steps=window.CPEvent.directions(k,accessStart);
- var info='<div class="accessSteps"><h3>'+item[1]+'</h3><p>'+steps+'</p></div>';
- const notes='<p class="accessNote">'+ui.esc(window.CPEvent.notes(k))+'</p>';
- const parking=window.CPEvent.parking;
- var foot=park?btn('accessView','返回入场路线','accent','route'):
-  btn('accessPlan',s.mode==='plan'&&s.to?'改用此起点':'从这里规划路线','accent');
- accessBox.style.setProperty('--ac',c);
- accessBox.innerHTML='<div class="accessCard">'+title+'<div class="accessBody"><div class="accessScene">'+accessMap()+'</div><div class="accessPanel">'+tabs+
- '<div class="accessScroll">'+(park?parking:options+starts+info+notes)+'</div><div class="accessFoot">'+(park?'':'<small>CP33 双日场地图 · 场外路线为示意</small>')+'<div>'+foot+'</div></div></div></div></div>';
- accessFit()
-}
-function accessDismiss(restore){
- accessBox.hidden=true;accessBox.innerHTML='';
- if(restore&&accessBack&&accessBack.isConnected)accessBack.focus();
- accessBack=null
-}
-function accessAction(act,id){
- if(act==='access'){
-  accessBack=document.activeElement;
-  search.blur();accessBox.hidden=false;accessPark=id==='transport';
-  if(accessTypes[id]){accessId=id;accessStart=accessTypes[id][3][0]}
-  accessDraw();accessBox.querySelector('[data-act="accessClose"]').focus();return
- }
- if(accessBox.hidden)return;
- if(act==='accessClose'){accessDismiss(true);return}
- if(act==='accessView')accessPark=id==='park';
- if(act==='accessType'){
-  accessId=id;
-  if(accessTypes[id][3].indexOf(accessStart)<0)accessStart=accessTypes[id][3][0]
- }
- if(act==='accessOrigin')accessStart=id;
- if(act==='accessPlan'){
-  var entry=M.index[accessId],to=s.mode==='plan'?s.to:null;
-  accessDismiss(false);
-  push();s.from=entry;s.to=to;plan();return
- }
- accessDraw()
-}
-window.addEventListener('keydown',function(e){
- if(accessBox.hidden)return;
- e.stopImmediatePropagation();
- if(e.key==='Escape'){e.preventDefault();accessDismiss(true)}
- if(e.key==='Tab'){
-  var all=accessBox.querySelectorAll('button'),i=Array.prototype.indexOf.call(all,document.activeElement);
-  e.preventDefault();all[(i+(e.shiftKey?-1:1)+all.length)%all.length].focus()
- }
-},true);
-
+// Admission directions have their own schematic and per-event ticket list.
+const access=window.CPAccess.create({M,ui,s,$,search,push,plan});
 
 function onClick(act,id){
  if(act==='routeShare'&&s.trip){trips.action('tripShare');return}
  if(act==='routeShare'||act==='routeSelect'||act==='routeCopy'){wishes.action(act,id);return}
  if(act.startsWith('trip')){trips.action(act,id);return}
  if(act.startsWith('wish')){wishes.action(act,id);return}
- if(act.startsWith('access')){accessAction(act,id);return}
+ if(act.startsWith('access')){access.action(act,id);return}
  const p=M.index[id];
  switch(act){
  case 'clean':{
@@ -987,8 +860,8 @@ function onClick(act,id){
  case 'wcGender':s.wcGender=id;s.page=1;render();break;
  case 'wcAccess':s.wcAccess=!s.wcAccess;s.page=1;render();break;
  case 'filter':s.filter=id;s.page=1;render();if(wantFit)overview(false);break;
- case 'expoHall':s.expoHall=Number(id);s.page=1;render();if(s.expoHall)focus(M.H[s.expoHall].poi,true);else overview(true);break;
- case 'sealhall':s.sealHall=Number(id);s.page=1;render();if(s.sealHall)focus(M.H[s.sealHall].poi,true);else overview(true);break;
+ case 'expoHall':s.expoHall=Number(id);s.page=1;render();if(s.expoHall>0&&M.H[s.expoHall]?.active)focus(M.H[s.expoHall].poi,true);else overview(true);break;
+ case 'sealhall':s.sealHall=Number(id);s.page=1;render();if(s.sealHall>0&&M.H[s.sealHall]?.active)focus(M.H[s.sealHall].poi,true);else overview(true);break;
  case 'choose':pick(p);break;
  case 'more':s.page++;render(true);break;
  case 'plan':goTo(null);break;
@@ -1026,29 +899,12 @@ function hit(x,y){
  }
  var p=v.ground(x,y),h=M.hallAt(p[0],p[1]);
  if(h){
-  var o=M.H[h],q=M.uv(h,p),cx=q[0],cy=q[1];
+  const o=M.H[h];
+  if(!o.active)return null;
+  const q=M.uv(h,p);
   if(v.k>1.65){
-   var closest=null,best=1e9;
-   for(var i=0;i<o.stands.length;i++){
-    var it=o.stands[i],b=q;
-    var x1=Math.abs(b[0]-it.u),y1=Math.abs(b[1]-it.v);
-    if(x1<it.w/2+.65&&y1<it.d/2+.65&&x1+y1<best){best=x1+y1;closest=it}
-   }
-   if(closest)return {act:'choose',id:closest.id};
-   var front=q,val=Infinity,choice=null;
-   o.racks.forEach(function(r){
-    var du=Math.abs(r.hor?r.y-front[1]:r.x-front[0]);
-    if(du>Math.max(1.35,6/v.k)||Math.abs(r.hor?front[0]-r.x:front[1]-r.y)>r.d*.5+.76)return;
-    r.items.forEach(function(t){
-     var d=du*du+Math.pow(r.hor?t.u-front[0]:t.v-front[1],2);
-     if(d<val){val=d;choice=t}
-    })
-   });
-   if(choice){
-    if(v.k>=11)return {act:'choose',id:choice.id};
-    var lane=o.lanes.find(function(r){return r.members.indexOf(choice)!==-1});
-    return {act:'choose',id:lane.id}
-   }
+   const hit=M.hitExhibit(o,q,v.k);
+   if(hit)return {act:'choose',id:hit.id}
   }
   if(v.k<3.2)return {act:'choose',id:o.poi.id}
  }else if(Math.hypot(p[0],p[1])<71)return {act:'choose',id:'hub'};
@@ -1113,7 +969,9 @@ function bind(){
  try{s.largeText=localStorage.getItem('cpmap.textSize')==='large'}catch(_){}
  body.classList.toggle('largeText',!!s.largeText);
  document.querySelector('.venue').appendChild(document.createTextNode(event.shortDate));
- document.querySelector('.brand').setAttribute('aria-label',event.id+' 平面地图 '+event.venue+' '+event.shortDate+'，回到全馆地图');
+ document.querySelector('.brand').title=event.name+' · '+event.fullDate;
+ document.querySelector('.brand').classList.toggle('longBrand',event.brand.length>5||/[^\x00-\x7f]/.test(event.brand));
+ document.querySelector('.brand').setAttribute('aria-label',event.brand+' 平面地图 '+event.venue+' '+event.shortDate+'，回到全馆地图');
  Array.prototype.forEach.call(document.querySelectorAll('[data-icon]'),function(x){x.innerHTML=ui.icon(x.getAttribute('data-icon'))});
  body.addEventListener('click',function(e){
   var node=e.target.closest('[data-act]');if(!node||node.disabled)return;
@@ -1159,7 +1017,7 @@ function bind(){
   if(e.target===search){
    if(code==='Enter'){
     const results=Array.from(page.querySelectorAll('.scroller [data-act="choose"]')).filter(b=>!b.closest('.searchAlternative'));
-    if(search.value.trim()&&results.length===1&&!page.querySelector('[data-act="access"],[data-act="more"]'))pick(M.index[results[0].dataset.id]);
+    if(search.value.trim()&&results.length===1&&!page.querySelector('[data-act="access"],[data-act="accessParking"],[data-act="more"]'))pick(M.index[results[0].dataset.id]);
     else search.blur()
    }
    return
@@ -1210,8 +1068,9 @@ function bind(){
 var gateState=K.westFlow.closed(),gateTimer;
 function refreshWest(){
  clearTimeout(gateTimer);
+ if(!K.westFlow.enabled)return;
  var day=(Date.now()+28800000)%86400000,closed=K.westFlow.closed();
- gateTimer=setTimeout(refreshWest,Math.max(50,(closed?86400000:54000000)-day+12));
+ gateTimer=setTimeout(refreshWest,Math.max(50,(closed?86400000:K.westFlow.closeAt)-day+12));
  if(closed===gateState)return;
  gateState=closed;
  if(!loaded)return;
@@ -1224,28 +1083,53 @@ function offlineNotice(msg){
  M.offlineText=msg;
  if($('offlineState'))$('offlineState').textContent=msg;
 }
+// Multiple exhibitions can be previewed on the same origin. A saved copy
+// only covers reopening if this tab is controlled by the matching worker.
 async function cacheMap(){
  const build=document.querySelector('meta[name="cpmap-release"]');
- if(!build||!window.isSecureContext||!('serviceWorker' in navigator))return;
+ if(!build||!window.isSecureContext)return;
+ let sw;
+ try{sw=navigator.serviceWorker}catch(_){return}
+ if(!sw)return;
+ const home=new URL('./',location.href);
+ const key=cpmapCachePrefix(window.CPEvent.id,home.pathname)+build.content;
+ const openOnly='保持本页打开，断网后仍可使用。';
+ const retry='未能保存重开缓存。断网时请保留本页。';
+ let token=0;
+ function ownsPage(worker){
+  return new Promise(resolve=>{
+   const ch=new MessageChannel();
+   function finish(ok){
+    clearTimeout(timer);ch.port1.close();resolve(ok)
+   }
+   const timer=setTimeout(()=>finish(false),2200);
+   ch.port1.onmessage=e=>finish(e.data===key);
+   try{worker.postMessage('cpmap-cache-name',[ch.port2])}
+   catch(_){finish(false)}
+  })
+ }
+ async function confirm(fallback=openOnly){
+  const current=++token,controller=sw.controller;
+  let ready=false;
+  try{
+   if(controller&&await caches.match(home.href,{cacheName:key}))ready=await ownsPage(controller)
+  }catch(_){}
+  if(current!==token||controller!==sw.controller)return;
+  offlineNotice(ready?'本版已缓存。浏览器保留缓存期间，可断网重开此地址。':fallback);
+ }
+ sw.addEventListener('controllerchange',()=>{offlineNotice(openOnly);confirm()});
+ window.addEventListener('pageshow',e=>{if(e.persisted)confirm()});
+ confirm();
+ if(navigator.onLine===false)return;
  try{
-  const confirm=async()=>{
-   const hit=await caches.match(new URL('./',location.href).href,{cacheName:'cpmap-'+build.content});
-   if(hit)offlineNotice('本版已缓存。浏览器保留缓存期间，可断网重开此地址。');
-   return !!hit;
-  };
-  const cached=await confirm();
-  if(cached&&navigator.onLine===false)return;
-  if(!cached)navigator.serviceWorker.addEventListener('controllerchange',()=>confirm().catch(()=>{}),{once:true});
-  const registration=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
-  if(!cached){
-   const worker=registration.installing;
-   if(worker)worker.addEventListener('statechange',()=>{
-    if(worker.state==='redundant')offlineNotice('未能保存重开缓存。断网时请保留本页。');
-   });
-   await navigator.serviceWorker.ready;
-   await confirm();
-  }
- }catch(_){offlineNotice('未能保存重开缓存。断网时请保留本页。')}
+  const registration=await sw.register('./sw.js',{scope:'./',updateViaCache:'none'});
+  const worker=registration.installing;
+  if(worker)worker.addEventListener('statechange',()=>{
+   if(worker.state==='redundant')confirm(retry);
+   if(worker.state==='activated')confirm();
+  });
+  if(!worker)confirm();
+ }catch(_){confirm(retry)}
 }
 function progress(percent,text){
  $('readybar').style.width=percent+'%';

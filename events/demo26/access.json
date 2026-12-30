@@ -1,0 +1,10 @@
+{
+  "caption": "虚构示例。请以实际展会公布的入场信息为准。",
+  "stops": {
+    "subway": {"label": "北广场地铁口", "directions": "从北广场步行至入场区。"}
+  },
+  "tickets": [
+    {"entry": "star-vip", "label": "VIP 体验票", "destination": "3.1、4.1 馆间通道", "origins": ["subway"], "directions": "沿场馆外侧向西，找到西北侧贵宾通道。", "color": "#a55a18"},
+    {"entry": "public-north", "label": "普通观众", "destination": "北登录厅", "directions": "从北广场进入北登录厅。", "color": "#23678b"}
+  ]
+}

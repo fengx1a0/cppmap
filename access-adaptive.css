@@ -1,0 +1,28 @@
+/* Keep event names and ticket labels inside the guide on narrow screens. */
+.accessCard,.accessTop>div,.accessTop strong,.accessTop small,.accessScene,.accessScroll{min-width:0}
+.accessTop strong,.accessTop small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.accessTop strong{max-width:min(33vw,10em)}
+.accessTop b{flex:none}
+.accessTop small{margin-right:4px}
+.accessTop.accessExtended{height:auto;padding-block:7px}
+.accessExtended>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;width:100%;margin-right:6px}
+.accessExtended strong{max-width:none;margin:0;font:800 16px/1.25 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;white-space:normal;overflow-wrap:anywhere}
+.accessExtended b{grid-column:2;grid-row:1 / span 2;font-size:15px}
+.accessExtended small{margin:0;font-size:11px;line-height:1.2;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.accessPanel{overflow-wrap:anywhere}
+.accessScroll .accessOptions,.accessScroll .accessStarts{margin-inline:0}
+.accessOptions button,.accessStarts button{max-width:calc(100% - 6px);height:auto;white-space:normal;overflow-wrap:anywhere}
+.accessOptions.accessLong button,.accessOptions.accessLong button:last-child{flex-basis:auto;min-width:24%;padding:5px 9px;font-size:13px}
+.accessStarts button{min-height:32px;flex-shrink:1}
+.accessStarts.accessLong button{padding-block:5px}
+.accessStarts button.active:before{flex:none}
+.accessShort .accessStarts button{height:auto;min-height:28px;padding:4px 5px}
+.accessChoices{margin:7px 0}
+.accessChoices summary{padding:8px 10px;cursor:pointer;background:#edf3f5;border-radius:9px;font-size:13px;line-height:1.4;color:var(--ac)}
+.accessChoices summary b{margin-right:8px}
+.accessChoices summary:focus-visible{outline:2px solid #278cca;outline-offset:-2px}
+.accessSteps p,.accessNote,.accessStops p,.accessStops small{white-space:pre-line}
+.accessFoot small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.accessCard.accessText{height:auto;max-width:480px;max-height:min(100%,600px)}
+.accessCard.accessText .accessPanel{width:100%;max-height:none}
+.accessText .accessBody,.accessCard.accessText .accessPanel,.accessText .accessScroll{flex:1 1 auto}

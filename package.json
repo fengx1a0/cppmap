@@ -20,9 +20,11 @@
     "node": ">=22.2.0"
   },
   "scripts": {
-    "start": "npm run build && python3 -B tests/serve.py --preview",
-    "build": "python3 tools/build.py",
-    "test": "node --test --test-concurrency=1 tests/*.test.cjs && python3 -B tests/server.test.py",
+    "start": "python3 -B tools/build.py --preview",
+    "build": "python3 -B tools/build.py",
+    "event:new": "python3 -B tools/new_event.py",
+    "check:event": "node tools/check-event.cjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.cjs && python3 -B tests/server.test.py && python3 -B tests/places.test.py && python3 -B tests/build-event.test.py",
     "test:mobile": "node tests/mobile.cjs",
     "test:navigation": "node tests/navigation.cjs",
     "test:system": "node tests/system-mode.cjs",
@@ -40,7 +42,9 @@
     "test:calibration": "node tests/calibration.cjs",
     "test:arrow": "node tests/arrow.cjs",
     "test:heading": "node tools/replay-heading.cjs",
-    "test:origin": "node tests/current-origin.cjs"
+    "test:origin": "node tests/current-origin.cjs",
+    "measure": "node tools/measure/build.cjs",
+    "test:events:mobile": "node tests/module-mobile.cjs && node tests/module-swap.cjs"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

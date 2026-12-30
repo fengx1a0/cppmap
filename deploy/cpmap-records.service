@@ -9,6 +9,7 @@ StateDirectory=cpmap
 StateDirectoryMode=0700
 UMask=0077
 Environment=CPMAP_DB=/var/lib/cpmap/records.sqlite3
+Environment=CPMAP_EVENT=__EVENT_ID__
 Environment=CPMAP_PORT=19163
 Environment=CPMAP_ORIGIN=https://__PUBLIC_HOST__
 ExecStart=/usr/bin/python3 -IB /srv/cpmap/current/server/records.py

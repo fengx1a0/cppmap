@@ -4,7 +4,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const window = {};
-for (const file of ['floor.js', 'map.js', 'geo.js']) {
+require('../tools/load-event.cjs').loadEvent(window);
+for (const file of ['floor.js', 'map.js', 'routing.js', 'geo.js']) {
   Function('window', readFileSync(join(__dirname, '..', file), 'utf8'))(window);
 }
 const { CPGeo: geo, MapCP: map } = window;

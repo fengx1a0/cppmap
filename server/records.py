@@ -1,4 +1,4 @@
-"""Opt-in CP33 wish backups. Serve only behind a same-origin loopback proxy."""
+"""Opt-in wish backups for one deployed event, behind a same-origin loopback proxy."""
 import hashlib
 import hmac
 import json
@@ -12,10 +12,28 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-POINTS = frozenset(Path(__file__).with_name("points.txt").read_text("utf-8").splitlines())
+EVENT_ID = re.compile(r"[A-Z][A-Z0-9_-]{1,23}")
 MAX_BYTES = 6 * 1024 * 1024
 AUTH = re.compile(r"Bearer ([a-f0-9]{32})\.([a-f0-9]{64})")
 STAMP = re.compile(r"[a-f0-9]{28}")
+
+
+def load_catalog(directory=None, expected_event=None):
+    # Resolve the release symlink once, before opening either file. Only the
+    # legacy CP33 source tree may run without generated event metadata.
+    root = Path(directory if directory is not None else Path(__file__).parent).resolve()
+    marker = root / "event.txt"
+    if directory is None and expected_event is None and not marker.exists():
+        event = "CP33"
+    else:
+        event = marker.read_text("ascii").removesuffix("\n")
+    if not EVENT_ID.fullmatch(event) or (expected_event is not None and event != expected_event):
+        raise ValueError("Unexpected event ID in server catalog")
+    ids = (root / "points.txt").read_text("utf-8").splitlines()
+    points = frozenset(ids)
+    if not points or any(not key.strip() for key in points) or len(points) != len(ids):
+        raise ValueError("Invalid point list in server catalog")
+    return event, points
 
 
 def encode(value):
@@ -49,7 +67,7 @@ def valid_record(row):
     )
 
 
-def decode(body):
+def decode(body, points):
     data = json.loads(body.decode("utf-8"), object_pairs_hook=unique_keys)
     if (not isinstance(data, dict) or data.keys() != {"v", "records"}
             or type(data["v"]) is not int or data["v"] != 1
@@ -57,7 +75,7 @@ def decode(body):
         raise ValueError("invalid envelope")
     rows = data["records"]
     for key, row in rows.items():
-        if key not in POINTS or not valid_record(row):
+        if key not in points or not valid_record(row):
             raise ValueError("invalid record")
         if len(row) == 6:
             row[3].encode("utf-8")  # reject unpaired surrogates in escaped JSON
@@ -109,6 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-CPMap-Event", self.server.event)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Length", str(len(body)))
@@ -125,7 +144,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
     def do_POST(self):
-        if self.path != "/cpmap/api/sync":
+        # Old tabs can retry for days. Reject a different event before
+        # looking at credentials or registering a device.
+        if self.path != self.server.sync_path:
             return self.reply(404)
         if (self.headers.get_all("Origin") != [self.server.origin]
                 or self.headers.get_all("Host") != [self.server.host]
@@ -149,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(size)
             if len(body) != size:
                 return self.reply(400)
-            rows = decode(body)
+            rows = decode(body, self.server.points)
         except (ValueError, RecursionError):
             return self.reply(400)
         try:
@@ -158,11 +179,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503)
         if saved is None:
             return self.reply(403)
-        self.reply(200, {"v": 1, "records": saved})
+        # A revised floor plan may temporarily omit a point. Keep its record
+        # in the database for a rollback, and only return the active catalog.
+        visible = {key: row for key, row in saved.items() if key in self.server.points}
+        self.reply(200, {"v": 1, "records": visible})
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, origin, db_path, port=19163):
+    def __init__(self, origin, db_path, port=19163, *, catalog_dir=None, expected_event=None):
         parsed = urlsplit(origin)
         loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (not parsed.hostname or parsed.username is not None
@@ -171,9 +195,14 @@ class Server(ThreadingHTTPServer):
             raise ValueError("CPMAP_ORIGIN must be one HTTPS origin without a path")
         self.origin = origin
         self.host = parsed.netloc
-        self.db_path = db_path
+        self.event, self.points = load_catalog(catalog_dir, expected_event)
+        self.sync_path = "/cpmap/api/sync"
+        self.db_path = Path(db_path)
+        if self.event != "CP33":
+            self.sync_path += "/" + self.event
+            self.db_path = self.db_path.with_name(f"{self.db_path.stem}.{self.event}{self.db_path.suffix}")
         self.slots = threading.BoundedSemaphore(12)
-        with closing(sqlite3.connect(db_path)) as db, db:
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS devices ("
                        "device TEXT PRIMARY KEY, digest BLOB NOT NULL, records TEXT NOT NULL)")
         super().__init__(("127.0.0.1", port), Handler)
@@ -198,5 +227,7 @@ if __name__ == "__main__":
     path = Path(os.environ.get("CPMAP_DB", "/var/lib/cpmap/records.sqlite3"))
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with Server(os.environ["CPMAP_ORIGIN"], path,
-                int(os.environ.get("CPMAP_PORT", "19163"))) as server:
+                int(os.environ.get("CPMAP_PORT", "19163")),
+                catalog_dir=os.environ.get("CPMAP_CATALOG"),
+                expected_event=os.environ.get("CPMAP_EVENT")) as server:
         server.serve_forever()

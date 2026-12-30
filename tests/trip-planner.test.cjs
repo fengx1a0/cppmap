@@ -7,7 +7,8 @@ const { join } = require('node:path');
 const window = {};
 const clock = time => Date.parse('2026-12-26T' + time + '+08:00');
 let now = clock('11:00:00');
-for (const file of ['floor.js', 'map.js', 'trip-planner.js']) {
+require('../tools/load-event.cjs').loadEvent(window);
+for (const file of ['floor.js', 'map.js', 'routing.js', 'trip-planner.js']) {
   const source = readFileSync(join(__dirname, '..', file), 'utf8');
   Function('window', 'Date', source)(window, { now: () => now });
 }

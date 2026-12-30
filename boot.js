@@ -53,13 +53,8 @@
     guide.id = 'simpleGuide';
     guide.hidden = true;
     guide.style.cssText = 'text-align:left;padding:0 8px;-webkit-user-select:text;user-select:text';
-    guide.innerHTML = '<strong>按票种入场</strong><p>常服普票 · 经南广场到 7.1 馆普票入口<br>' +
-      'COS · 东登录厅<br>VIP · 1.1 与 2.1 馆间<br>摊主 · 北登录厅 NH<br>' +
-      '展商 · 3.1 与 4.1 馆间<br>邀请函 / 专业观众 · 2.1 馆货区（北侧）</p>' +
-      '<strong>馆号索引</strong><p>东北 · 1.1 壹、2.1 贰（同人）<br>西北 · 3.1 叁、4.1 肆（同人）<br>' +
-      '西南 · 5.1 伍、6.1 陆（企业）<br>东南 · 7.1 入场缓冲区、8.1 捌（同人）</p>' +
-      '<strong>服务与通行</strong><p>医疗点 · 3.1 与 4.1 馆间通道<br>人工寄存 · 6.1 馆寄包处</p>' +
-      '<p>7.1 馆单向通行，检票后从中央广场侧 01 门出馆。西步道 15:00 起分流，请走侧道。门禁和分流以现场为准。</p>';
+    // Bound at build time so a failed map script still leaves a useful guide.
+    guide.innerHTML = '__CPMAP_GUIDE__';
     loading.appendChild(guide);
     toggle.onclick = function () {
       guide.hidden = !guide.hidden;

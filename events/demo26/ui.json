@@ -1,0 +1,9 @@
+{
+  "stampLabel": "打卡",
+  "expoLabel": "展商",
+  "about": "用于验证换展的虚构布局，不代表真实活动。",
+  "searchTerms": ["北区A01", "南H08", "ART-01", "拓印", "活字"],
+  "commonPlaces": ["star-vip", "public-north", "hub", "river-out"],
+  "routePlaces": ["star-vip", "public-north", "hub", "ink", "river-out"],
+  "stampNote": "在三个展馆分别体验出版、印刷与手作。"
+}

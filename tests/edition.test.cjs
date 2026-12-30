@@ -2,7 +2,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
 global.window=global;
-for(const source of ['floor','event','map','drawing','cards'])require('../'+source+'.js');
+require('../tools/load-event.cjs').loadEvent(window);
+for(const source of ['floor','map','routing','drawing','cards'])require('../'+source+'.js');
 const M=MapCP;
 test('CP33.W1 的 11,586 项分享字典保持兼容，所有导航终点标题可区分',()=>{
   const ids=Object.keys(M.index).sort();
