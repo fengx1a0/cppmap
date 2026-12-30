@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e5eeeb">
+<meta name="format-detection" content="telephone=no">
+<title>步行定位实验 · 逛展地图 AisleMap</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<main>
+ <header>
+  <svg viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="#192f40" stroke-width="2.55" stroke-linejoin="round">
+   <path d="M4 17 18 12 34 18 48 13 48 43 34 48 18 42 4 47Z" fill="#ffcf39"/>
+   <path d="M18 12V42L34 48V18Z" fill="#ffeb94"/>
+   <path d="M10 36 14 31 23 35 34 33 42 27" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.2 4"/>
+   <path d="M27 2C20 2 15 7 15 14C15 21 27 31 27 31S39 21 39 14C39 7 34 2 27 2Z" fill="#fff"/>
+   <circle fill="#ff7647" cx="27" cy="14" r="4.7"/>
+  </svg>
+  <div><strong>逛展地图 <i>AisleMap</i></strong><h1>步行定位实验</h1></div>
+  <span id="badge" class="pill">测试版</span>
+ </header>
+ <noscript>请启用 JavaScript 后重新打开测试页。</noscript>
+ <section class="card" id="setup">
+   <h2>选一段已量好的直路</h2>
+   <div class="row options">
+    <label>走法
+     <select id="mode">
+      <option value="return" selected>原路折返</option><option value="straight">只走单程</option><option value="free">自由步行</option>
+     </select>
+    </label>
+    <label id="distanceLabel">单程长度
+     <select id="distance">
+      <option value="10">10 米</option><option value="20">20 米</option><option value="30" selected>30 米</option><option value="50">50 米</option><option value="100">100 米</option>
+     </select>
+    </label>
+   </div>
+   <div class="scheme">
+    <svg viewBox="0 0 280 54" aria-hidden="true" id="scheme">
+      <path d="M24 17H248a10 10 0 0 1 0 20H25" id="pathBack" fill="none" stroke="#0d8b7a" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="4 6"/>
+      <path d="M24 17H248" fill="none" stroke="#2576d8" stroke-width="4" stroke-linecap="round"/>
+      <path d="M129 10l9 7-9 7" fill="none" stroke="#2576d8" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+      <path id="back" d="M146 30l-9 7 9 7" fill="none" stroke="#0d8b7a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="24" cy="17" r="8" fill="#0d8b7a" stroke="white" stroke-width="3"/>
+      <circle cx="248" cy="17" r="8" fill="#fa683e" stroke="white" stroke-width="3"/>
+    </svg>
+    <div><span>起点</span><strong id="total">共 60 米</strong><span id="target">折返点</span></div>
+   </div>
+   <p id="guide"></p>
+   <button class="primary" id="start">开始走测</button>
+   <button id="previous" hidden>查看上轮结果</button>
+   <p class="muted" id="systemText">请允许精确位置与运动访问。</p>
+   <details id="systemOptions">
+     <summary>手机系统</summary>
+     <label>选择系统
+      <select id="system"><option value="auto">自动识别</option><option value="ios">iPhone / iPad</option><option value="android">Android</option></select>
+     </label>
+   </details>
+ </section>
+ <section class="card" id="live" hidden>
+   <div class="line"><h2 id="stage">原地静置</h2><strong class="time" id="time">00:00</strong></div>
+   <p id="instruction" aria-live="polite"></p>
+   <div id="paused" hidden><p>页面离开过前台，期间没有采集。可继续观察，测量距离误差请重新走一轮。</p><button id="resume" class="primary">继续采集</button></div>
+   <button class="primary" id="mark">出发</button>
+   <div class="metrics">
+    <div>步数<b id="steps">—</b></div><div>步测距离<b id="meters">—</b></div><div>定位点<b id="count">0</b></div>
+   </div>
+   <div class="line"><span id="signal" class="pill">定位中</span><span id="radius">等待定位</span></div>
+   <p class="muted" id="sensors"></p>
+   <div class="row">
+    <button id="force">强制校准</button><button id="finish">提前结束</button>
+   </div>
+   <p role="status" id="calibration" hidden></p>
+ </section>
+ <p class="notice" role="status" id="notice" hidden></p>
+ <section class="card" id="report" hidden>
+   <div class="line"><h2 id="result">本轮结果</h2><span class="pill" id="status"></span></div>
+   <div class="row actions"><button class="primary" id="export">导出 JSON</button><button id="copy">复制摘要</button></div>
+   <p id="copyStatus" role="status" class="muted">可直接把文件发给分析者，或复制下方摘要。</p>
+   <div id="summary" tabindex="0"></div>
+   <div class="row actions"><button id="again">再测一轮</button><button id="clear">清除记录</button></div>
+ </section>
+ <section class="card" id="trace" hidden>
+   <div class="line"><h2>相对轨迹</h2><span class="muted" id="direction">等待方向</span></div>
+   <canvas id="plot" aria-label="相对于第一个定位点的位移图，北向上"></canvas>
+   <p class="muted" id="legend">蓝色为去程，绿色为回程。浅色圈表示系统自报的定位范围。</p>
+ </section>
+ <section class="card notes">
+   <h2>走测提示</h2>
+   <p>在平坦安全的路段走，手机顶部朝前，保持 Safari 亮屏在前台。只在停稳后点按钮。每轮最多 20 分钟。</p>
+   <details>
+    <summary>没有定位或步数怎么办？</summary>
+    <p>在 iPhone 的“设置”中检查“隐私与安全性”里的定位服务，允许 Safari 网站使用精确位置。回到本站后也请允许运动与方向访问。</p>
+    <p>定位迟迟没有更新时先到空旷处静置。运动数据可用时，原地站立显示 0 步是正常的。若一直显示横线，请检查权限后再测。</p>
+   </details>
+   <details>
+    <summary>怎样对照腾讯地图？</summary>
+    <p>先在这里走完，再开腾讯地图，走相同路线或在相同地标截图。保留地标和比例尺，遮住地址。两次记录仅供对照。</p>
+   </details>
+   <details>
+    <summary>结果能说明什么？</summary>
+    <p>对照实测长度看计步误差，回到同一点看定位闭合差。它们无法证明展馆内摊位的绝对位置。方向受握姿和磁场影响。</p>
+    <p>直行段满足条件时，系统将实测段放到虚拟展馆通道，重算一次中途屏蔽 10 秒定位的影响。屏蔽期间仍使用原先融合的方向。</p>
+   </details>
+   <details>
+    <summary>到展馆怎么核对位置？</summary>
+    <p>结束本轮后，打开<a href="./check/">场馆静止定位自测</a>，选择与你实际站位一致的门或中央圆庭。对照平面图上的参考点，至少观察 30 秒。</p>
+    <p>场馆坐标参考 <a href="https://www.openstreetmap.org/copyright" rel="noreferrer">© OpenStreetMap contributors</a>。门口与摊位请以现场标志为准。</p>
+   </details>
+   <details>
+    <summary>记录保存在哪里？</summary>
+    <p>仅在此浏览器保存最近一轮。导出含相对轨迹、相对时间和传感器统计，不含经纬度、真实时间和设备编号。页面不会上传记录。分享前请确认愿意披露行走轨迹。</p>
+    <p>点「清除记录」可删除此页的本地记录。已下载的文件需在“文件”中另行删除。</p>
+   </details>
+ </section>
+ <footer>逛展地图 · 独立走测服务 · v__VERSION__</footer>
+</main>
+</body>
+</html>

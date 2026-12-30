@@ -1,0 +1,52 @@
+:root{color-scheme:light;--ink:#192f40;--muted:#536b78;--green:#057361;--soft:#edf3f3;--rule:#e3eaea}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#e5eeeb;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:490px;margin:auto;padding:calc(16px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+header,.line,.row,.scheme>div{display:flex;align-items:center;justify-content:space-between;gap:9px}
+header{padding:2px 5px 16px;justify-content:flex-start;line-height:1.25}
+header svg{width:44px;height:44px}
+header strong{color:#385763;font-size:13px}
+header i{font-weight:800}
+header .pill{margin-left:auto;background:#ffde76;color:#564405}
+h1,h2,p{margin:0}
+h1{font-size:21px;letter-spacing:.02em}
+h2{font-size:17px}
+.card,.notice{margin-bottom:12px;background:#fff;border-radius:19px;padding:17px;box-shadow:0 3px 11px #263e4710}
+p{margin:10px 0;color:#39535f;overflow-wrap:anywhere}
+p:last-child{margin-bottom:0}
+button,select{appearance:none;-webkit-appearance:none;color:inherit;font:inherit;font-size:16px;font-weight:650;text-align:center;width:100%;display:block;min-width:0;min-height:46px;background:var(--soft);border:0;border-radius:12px;padding:10px 7px;touch-action:manipulation;cursor:pointer}
+button:active{filter:brightness(.95)}
+button:disabled{opacity:.7;cursor:default}
+.primary{background:#ffd346;min-height:49px;font-weight:750}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #2576d8;outline-offset:2px}
+label,.muted,footer,#radius{font-size:13px;color:var(--muted)}
+label{font-weight:550;min-width:0;display:block;margin:8px 0}
+.row>*{flex:1;min-width:0}
+select{border:1px solid #dce5e6;color:var(--ink);background:#fafcfc;appearance:none;-webkit-appearance:none;margin-top:5px;text-align:left;
+padding-right:24px;line-height:24px;background-image:linear-gradient(45deg,transparent 50%,#425f68 50%),linear-gradient(135deg,#425f68 50%,transparent 50%);background-size:5px 5px;background-position:calc(100% - 15px) center,calc(100% - 10px) center;background-repeat:no-repeat}
+.scheme{background:#f0f6f8;padding:8px 14px 10px;margin:4px 0;border-radius:13px;color:#39535f;font-size:13px}
+.scheme svg{display:block;width:100%;height:54px}
+.scheme strong{font-size:14px}
+details{border-top:1px solid var(--rule);padding:6px 0}
+details:last-child{padding-bottom:0}
+summary{cursor:pointer;min-height:36px;padding:7px 0;font-size:14px;font-weight:650}
+.notes p,details p{font-size:14px}
+.pill{padding:4px 10px;font-size:13px;font-weight:700;background:#e1f5ee;color:var(--green);border-radius:18px;white-space:nowrap}
+[data-signal=weak],[data-signal=finding],.notice,#paused p{color:#88510a;background:#fff3d6}
+[data-signal=none]{color:#a53721;background:#ffebe4}
+#paused p{padding:10px;border-radius:10px}
+#instruction{min-height:46px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--soft);border-radius:13px;padding:12px 0;color:var(--muted);font-size:13px;margin:15px 0;text-align:center}
+.metrics>div+div{border-left:1px solid #dbe4e6}
+.metrics b,.time{font-size:19px;font-variant-numeric:tabular-nums;color:var(--ink);display:block;letter-spacing:-.02em}
+.time,#calibration{color:var(--green)}
+.actions{margin:13px 0 0}
+#summary{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75;-webkit-user-select:text;user-select:text;border-top:1px solid var(--rule);padding-top:12px}
+#clear{background:#f4f6f6;color:#745752}
+canvas{display:block;border-radius:12px;margin-top:9px;background:#eef5f3;width:100%;height:195px}
+footer{text-align:center;padding:8px}
+@media(max-width:355px){main{padding-left:9px;padding-right:9px}.card{padding:14px}button,select{padding-inline:5px}header svg{width:39px}.metrics b{font-size:17px}.row{gap:6px}h1{font-size:20px}}
+
+a{color:#076f68;text-underline-offset:3px}
+#previous{margin-top:10px}
