@@ -27,7 +27,7 @@ function drawing(pack) {
     }))
   };
   const halls = M.activeHalls.map(h => ({
-    id: h.id, label: M.hallname(h.id) + ' · ' + event.halls[h.id].name, poly: h.poly,
+    id: h.id, label: [...new Set([M.hallname(h.id), event.halls[h.id].name])].join(' · '), poly: h.poly,
     portals: h.portals.map(({id,u,v,du,dv,w}) => [id,u,v,du,dv,w]),
     cols: h.cols, partitions: h.partitions, points: points(h.points),
     // Map blocks already include fitted stands and the offset footprint of each row.

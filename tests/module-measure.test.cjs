@@ -23,6 +23,14 @@ function scratch(t) {
   return dir;
 }
 
+test('空白模板的馆号只显示一次，自定义馆名保留位置和标题', () => {
+  const blank = readEvent('demo26');
+  blank.event.halls[0].name = '2.1 馆';
+  const [plain, named] = drawing(blank).halls;
+  assert.equal(plain.label, '2.1 馆');
+  assert.equal(named.label, '3.1 馆 · 装置与工作坊馆');
+});
+
 test('只选开放馆，保留镜像缺角、门柱、隔断、展位和实际摊排足迹', () => {
   assert.deepEqual(plan.halls.map(h => h.id), [2,3,7,0]);
   assert.equal(hall2.portals[0][2],106);
