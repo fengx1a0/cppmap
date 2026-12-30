@@ -153,6 +153,11 @@ const locating=window.CPLocation.create(M,K,locationUpdate);
 const loc=s.loc=locating.view;
 const navUi=window.CPNavUI;
 const trips=ui.createTrip(s,{locating,notify,push,resetPage,render,back,overview,frameRoute,
+ focusSearch(){search.focus({preventScroll:true})},
+ commitWalk(){
+  // The accepted trip replaces the old walk. Back returns to its source.
+  if(history[history.length-1]?.mode==='plan')history.pop();
+ },
  showSpot(point){
   stopTween();
   setView(point.at[0],point.at[1],clamp(v.vw/30,5,18),0,true);
@@ -652,7 +657,7 @@ function render(keep){
  if(s.mode!=='search')search.blur();
  if(search.value!==s.query)search.value=s.query;
  $('clear').hidden=!s.query;
- search.placeholder=s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':ui.placeholder;
+ search.placeholder=s.choosing==='trip'?'搜索要添加的地点':s.choosing==='from'?'搜索起点':s.choosing==='to'?'搜索终点':ui.placeholder;
  search.setAttribute('aria-label',s.choosing?search.placeholder:ui.searchLabel);
  layout();
  if(s.mode==='wishEdit'&&wantFit&&!M.screen.editing())overview(false);
@@ -697,6 +702,11 @@ function back(){
  if(s.trip&&trips.goBack())return;
  if(!history.length){home(true);return}
  var p=history.pop();
+ const walk=s.trip?.walk;
+ if(p.mode==='plan'&&walk&&(position(walk.from)||position(walk.to))){
+  p.from=walk.from;p.to=walk.to;p.originStatus='';
+  p.route=M.nav.route(p.from,p.to,s.preference);
+ }
  // Retain a live endpoint only within the current route editor. A history
  // snapshot never contains the measured point or the route derived from it.
  if(p.mode==='plan'&&s.mode==='search'&&s.choosing){
@@ -721,6 +731,7 @@ function query(where,txt,focusInput){
 }
 function pick(p){
  if(!p)return;
+ if(s.choosing==='trip'){trips.action('tripPick',p.id);return}
  if(s.mode==='search'&&s.choosing){
   var side=s.choosing;
   if(history.length&&history[history.length-1].mode==='plan')history.pop();
@@ -919,7 +930,8 @@ function clickMap(x,y){
  if(s.mode==='wishEdit'){if(document.activeElement)document.activeElement.blur();return}
  var m=hit(x,y);
  if(s.trip){
-  if(m?.act==='tripSpot')trips.action(m.act,m.id);
+  if(m&&s.choosing==='trip')trips.action('tripPick',m.id);
+  else if(m?.act==='tripSpot')trips.action(m.act,m.id);
   return;
  }
  if(m){onClick(m.act,m.id);return}
@@ -1005,9 +1017,12 @@ function bind(){
 
  let composing=false;
  search.addEventListener('compositionstart',()=>{composing=true});
- search.addEventListener('compositionend',()=>{composing=false;query(s.choosing,search.value,false)});
+ search.addEventListener('compositionend',()=>{
+  composing=false;
+  if(s.mode==='search')query(s.choosing,search.value,false);
+ });
  search.addEventListener('input',e=>{
-  if(!composing&&!e.isComposing&&search.value!==s.query)query(s.choosing,search.value,false);
+  if(s.mode==='search'&&!composing&&!e.isComposing&&search.value!==s.query)query(s.choosing,search.value,false);
  });
  window.addEventListener('keydown',function(e){
   if(!loaded||e.altKey||e.metaKey||e.ctrlKey||e.isComposing)return;
@@ -1016,8 +1031,8 @@ function bind(){
   if(code==='Escape'){if(body.classList.contains('clean')){onClick('clean');return}if(s.mode==='home'&&s.open){onClick('grip')}else back();return}
   if(e.target===search){
    if(code==='Enter'){
-    const results=Array.from(page.querySelectorAll('.scroller [data-act="choose"]')).filter(b=>!b.closest('.searchAlternative'));
-    if(search.value.trim()&&results.length===1&&!page.querySelector('[data-act="access"],[data-act="accessParking"],[data-act="more"]'))pick(M.index[results[0].dataset.id]);
+    const results=Array.from(page.querySelectorAll('.scroller [data-act="choose"],.scroller [data-act="tripPick"]')).filter(b=>!b.closest('.searchAlternative'));
+    if(search.value.trim()&&results.length===1&&!results[0].disabled&&!page.querySelector('[data-act="access"],[data-act="accessParking"],[data-act="more"]'))pick(M.index[results[0].dataset.id]);
     else search.blur()
    }
    return

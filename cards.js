@@ -196,10 +196,11 @@ function terms(custom){
 }
 function search(s){
  const q=s.query.trim(),term=M.normalize(q),from=s.choosing==='from';
- const title=from?'选择起点':s.choosing==='to'?'选择终点':'搜索地图';
- const restricted=p=>from?M.nav.restricted(p,s.to):M.nav.restricted(s.from,p);
+ const adding=s.choosing==='trip';
+ const title=adding?'添加地点':from?'选择起点':s.choosing==='to'?'选择终点':'搜索地图';
+ const restricted=p=>!adding&&(from?M.nav.restricted(p,s.to):M.nav.restricted(s.from,p));
  const blockedHall=p=>M.nav.exitHall(from?s.to:p);
- const result=p=>row(p,restricted(p)&&blockedHall(p));
+ const result=p=>adding?trips.pickRow(p):row(p,restricted(p)&&blockedHall(p));
  if(!q){
   const recent=s.fav.filter(id=>M.index[id]&&!s.done[id]).slice(0,4).map(id=>M.index[id]);
   const here=from?btn('originHere','<span>'+ico('center')+'使用当前位置</span>'+ico('right'),'action'):'';
@@ -208,8 +209,8 @@ function search(s){
   return head(title)+wrap(here+(suggestions.length?section('试试搜索')+quick(suggestions):'')+
    group('我的心愿单',recent)+group('常用地点',commonPlaces(config.commonPlaces))+group('按馆浏览',halls.map(h=>h.poi)))
  }
- const parking=hasParking&&parkingTerms.has(term);
- const access=parking||ticketNames.has(term)||hasGuide&&accessTerms.has(term);
+ const parking=!adding&&hasParking&&parkingTerms.has(term);
+ const access=!adding&&(parking||ticketNames.has(term)||hasGuide&&accessTerms.has(term));
  const matches=M.search(q,0),hall=s.searchHall||0,kind=s.searchKind||'';
  const byHall=p=>!hall||hallId(p)===hall,byKind=p=>!kind||p.k===kind;
  const places=matches.filter(p=>byHall(p)&&byKind(p));
@@ -266,7 +267,7 @@ function search(s){
  for(const [key,items] of groups){
   if(remaining<=0)break;
   if(access||groups.size>1||key==='blocked'&&items.length>1)body+=section((key==='blocked'?'单向限制':kindLabel(key))+' · '+items.length);
-  body+=items.slice(0,remaining).map(p=>row(p,key==='blocked'&&blockedHall(p))).join('');
+  body+=items.slice(0,remaining).map(result).join('');
   remaining-=items.length;
  }
  if(places.length>limit)body+=btn('more','查看更多（余 '+(places.length-limit)+' 项）'+ico('right'),'action');
@@ -410,7 +411,8 @@ function journey(s){
  const expanded=s.systemOpen??!loc.mobile;
  const controls=arrived?'<span class="small">已结束导航</span>':
    (tracking?'<span id="navState" role="status" data-signal="'+esc(loc.signal)+'">'+window.CPNavUI.signalName(loc)+'</span>':'')+window.CPNavUI.systemButton(loc,expanded,ico);
- const top=head(tracking?'正在导航':'步行路线',controls);
+ const edit=trips?.canEditWalk()?btn('tripEdit',ico('editWish')+'调整地点','mini tripWalkEdit'):'';
+ const top=head(tracking?'正在导航':'步行路线',edit+controls);
  const content=body=>top+wrap((arrived?'':window.CPNavUI.systemPicker(loc,expanded))+body);
  const prompt=fallback?originPrompt(s).box:'';
  var start=pair+prompt+preferences(s)+accessLink(a&&a.k==='entry'?a.id:null);
@@ -493,7 +495,7 @@ function about(s){
  '<p class="mapCredit">场馆坐标参考 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>'+
  '<strong>离线使用</strong><p>地图、搜索'+(hasGuide?'、入场指引':'')+'和步行路线已经加载。请在入场前打开并保留页面。</p><p id="offlineState">'+esc(M.offlineText)+'</p>'+
  '<strong>心愿单</strong><p>点星标收藏地点，写备注或标记已逛。点「分享」生成心愿分享码，收到后用「粘贴分享码」导入。</p><p>'+esc(wishes.storageNote())+'。</p>'+
- '<strong>心愿路线</strong><p>点心愿单中的「规划全部」即可查看所有站点，含已逛地点。点「调整地点」可多选、改起点。预览时可导出路线码。普通步行路线可从心愿单的「分享」导出。收到后在心愿单点「粘贴分享码」。路线码不含定位和备注，导入不会改动心愿单。</p></div>')
+ '<strong>心愿路线</strong><p>点心愿单中的「规划全部」即可查看所有站点，含已逛地点。预览中点「添加地点」或红色减号可增删站点，点「调整地点」可多选、改起点。路线更新后可重新导出路线码。普通步行路线可从心愿单的「分享」导出。收到后在心愿单点「粘贴分享码」。路线码不含定位和备注，导入不会改动心愿单。</p></div>')
 }
 function page(s){
  s.featured=null;

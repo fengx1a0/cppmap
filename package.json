@@ -30,6 +30,7 @@
     "test:system": "node tests/system-mode.cjs",
     "test:wishes": "node tests/wish-tabs.cjs",
     "test:trips": "node tests/trip-mobile.cjs",
+    "test:trip-edit": "node tests/trip-edit-mobile.cjs",
     "test:route-exchange": "node tests/route-exchange.cjs",
     "test:routes": "node tests/audit-routes.cjs",
     "test:field": "node tests/field-browser.cjs",

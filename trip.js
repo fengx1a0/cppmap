@@ -10,7 +10,8 @@
          notify,push,resetPage,render,back,overview,frameRoute,showSpot}=ui;
   const loc=locating.view;
   const buttons=html=>'<div class="btnrow">'+html+'</div>';
-  const all=()=>wishes.points().filter(p=>p.k!=='external' && p.at);
+  const fixed=p=>!!p?.at && p.k!=='position' && p.k!=='external' && M.index[p.id]===p;
+  const all=()=>wishes.points().filter(fixed);
   const label=h=>h===-1?'全部':h?M.hallname(h):'公共区';
   const warning=t=>t.message?'<p class="tripWarning" role="status">'+esc(t.message)+'</p>':'';
   const current=()=>s.trip;
@@ -26,19 +27,13 @@
    if(loc.on||loc.arrival)locating.stop({quiet:true,forget:true});
    s.trip=null;s.from=s.to=s.route=null;
   }
-  function items(t){
-   const list=all();
-   if(t.transferred){
-    // The HTTP and HTTPS wish stores stay independent. This one plan is
-    // usable without adding its stops to the receiving user's wish list.
-    const ids=new Set(list.map(p=>p.id));
-    for(const p of t.transferred)if(!ids.has(p.id))list.push(p);
-   }
-   return list;
-  }
   function reconcile(t){
-   const list=items(t),ids=new Set(list.map(p=>p.id));
-   for(const id of t.ids)if(!ids.has(id))t.ids.delete(id);
+   // Candidates belong to this route. Import, search and unchecking a stop
+   // never need a corresponding write to the wish list.
+   const ids=new Set(t.candidates);
+   for(const p of all())ids.add(p.id);
+   const list=Array.from(ids,id=>M.index[id]).filter(fixed);
+   for(const id of t.ids)if(!fixed(M.index[id]))t.ids.delete(id);
    if(!t.ids.has(t.start))t.start=null;
    if(t.hall!==-1&&!list.some(p=>hallOf(p)===t.hall))t.hall=-1;
    return list;
@@ -46,16 +41,64 @@
   function scope(t,list){
    return t.hall===-1?list:list.filter(p=>hallOf(p)===t.hall);
   }
-  function open(transferred=null,auto=!transferred){
+  function open(transferred=null,auto=!transferred,walk=null){
    if(s.trip)return;
    const places=transferred||all();
    if(!places.length){notify('请先收藏本场的地点。');return}
    push();resetPage('plan');
    s.from=s.to=null;
-   s.trip={ids:new Set(places.map(p=>p.id)),start:auto?null:places[0].id,
-    transferred,keepOrder:!!transferred,hall:-1,index:0,plan:null,mode:'choose',
+   const ids=new Set(places.map(p=>p.id));
+   s.trip={ids,walk,candidates:new Set(ids),start:auto?null:places[0].id,
+    keepOrder:!!transferred,hall:-1,index:0,plan:null,mode:'choose',
     message:'',focus:null,fallback:null,sorting:false};
-   compute();
+   if(walk)choose(walk.to?.k==='position'?'原定位点仅用于原步行路线，请选择要添加的地点。':'');
+   else compute();
+  }
+  function canEditWalk(){
+   return s.mode==='plan'&&!s.trip&&!loc.guiding&&!loc.arrival&&(fixed(s.to)||fixed(s.from));
+  }
+  function editWalk(){
+   if(!canEditWalk())return;
+   // A measured origin and the plaza fallback are never fixed waypoints.
+   // Keep a temporary endpoint only for cancelling this draft, outside history.
+   open([s.from,s.to].filter(fixed),!fixed(s.from),{from:s.from,to:s.to});
+  }
+  function beginEdit(t){
+   const {plan,start,keepOrder,candidates}=t;
+   t.previous={plan,start,keepOrder,candidates};
+   t.ids=new Set(plan.order.slice(t.index).map(p=>p.id));
+   t.candidates=new Set([...t.ids,...candidates]);
+   if(t.index){t.start=null;t.keepOrder=false}
+   t.plan=null;t.hall=-1;t.message='';
+   s.from=s.to=s.route=null;
+  }
+  function restorePreview(t){
+   Object.assign(t,t.previous);
+   t.previous=null;
+   t.ids=new Set(t.plan.order.map(p=>p.id));
+   s.preference=t.plan.preference;
+   if(t.plan.closed!==W.HallKit.westFlow.closed())compute(true);
+   else preview();
+  }
+  function searchStop(t){
+   t.searchFrom=t.mode;
+   if(t.mode==='preview')beginEdit(t);
+   t.mode='search';s.mode='search';s.choosing='trip';
+   s.query='';s.searchHall=0;s.searchKind='';s.page=1;s.sheetHeight=0;
+   s.featured=null;
+   render();ui.focusSearch();
+  }
+  function closeSearch(t,point){
+   const quick=t.searchFrom==='preview';
+   t.mode='choose';s.mode='plan';s.choosing=s.query='';s.page=1;
+   if(!point){
+    if(quick)restorePreview(t);
+    else{render();overview(false)}
+    return;
+   }
+   t.candidates=new Set([point.id,...t.candidates]);
+   t.ids.add(point.id);t.keepOrder=false;t.hall=-1;t.message='';
+   if(quick)compute();else choose();
   }
   function choose(message=''){
    const t=current();
@@ -63,7 +106,7 @@
    if(loc.on||loc.arrival)locating.stop({quiet:true,forget:true});
    s.from=s.to=s.route=null;
    s.systemOpen=null;s.page=1;s.sheetHeight=0;
-   t.fallback=null;t.sorting=false;t.plan=null;t.focus=null;t.mode='choose';t.message=message;
+   t.fallback=null;t.sorting=false;t.plan=null;t.focus=null;t.mode='choose';t.message=message;t.index=0;
    reconcile(t);render();overview(false);
   }
   function preview(message=''){
@@ -86,6 +129,8 @@
   function goBack(){
    const t=current();
    if(!t)return false;
+   if(t.mode==='search'){closeSearch(t);return true}
+   if(t.mode==='choose'&&t.previous){restorePreview(t);return true}
    if(t.mode==='busy'){abortPlan();return true}
    if(t.mode==='share'){
     t.mode='preview';
@@ -121,8 +166,13 @@
     if(signal.aborted||t!==current())return;
     pending=null;
     t.sorting=false;
+    t.previous=null;
+    if(t.walk){t.walk=null;ui.commitWalk()}
+    t.ids=new Set(result.order.map(p=>p.id));
+    if(origin)t.keepOrder=true;
     t.plan=s.route=result;
     if(active && loc.guiding){
+     wishes.rememberTrip(result,!t.start);
      if(origin){
       if(loc.denied||!loc.track?.p){preview('定位已中断，路线已保留。');return}
       const approach=M.nav.route(origin,result.from,s.preference);
@@ -155,18 +205,13 @@
   }
   function refresh(){
    const t=current();
-   if(!t || t.mode==='choose'||t.mode==='complete'||t.mode==='share'||t.sorting)return;
-   compute(t.mode==='guide'||t.mode==='busy'&&!!t.transferred);
+   if(!t || !['preview','guide','busy'].includes(t.mode)||t.sorting)return;
+   compute(t.mode==='guide');
   }
   function changed(){
    const t=current();if(!t)return;
-   // A planned journey is a snapshot. Only an open selection editor follows
-   // changes in another tab. Editing again always uses current saved places.
-   if(t.mode==='choose'||(t.mode==='busy'&&!t.plan)){
-    const count=t.ids.size;reconcile(t);
-    if(t.ids.size!==count){choose('心愿单已更新，请核对所选地点。');return}
-    if(t.mode==='choose')render(true);
-   }
+   // Live wish updates can add options but never remove a selected stop.
+   if(t.mode==='choose')render(true);
   }
   function start(){
    const t=current();
@@ -248,7 +293,23 @@
   function action(act,id){
    if(act==='tripOpen'){open();return}
    const t=current();
+   if(act==='tripEdit'&&!t){editWalk();return}
    if(!t)return;
+   if(act==='tripAdd'&&(t.mode==='preview'||t.mode==='choose')){searchStop(t);return}
+   if(act==='tripPick'&&t.mode==='search'){
+    const p=M.index[id];
+    if(fixed(p)&&!t.ids.has(id))closeSearch(t,p);
+    else if(t.ids.has(id))notify('该地点已在路线中。');
+    return;
+   }
+   if(act==='tripRemove'&&t.mode==='preview'&&t.ids.has(id)){
+    beginEdit(t);
+    t.ids.delete(id);
+    if(t.start===id)t.start=null;
+    t.keepOrder=false;
+    if(t.ids.size)compute();else choose('已移除最后一站，请添加地点或返回原路线。');
+    return;
+   }
    if(act==='tripSpot' && t.plan){
     const point=t.plan.order.find(p=>p.id===id);
     if(!point)return;
@@ -258,7 +319,12 @@
    }
    if(act==='tripCancel'){back();return}
    if(act==='tripFinish'&&t.mode==='complete'){back();return}
-   if(act==='tripEdit'&&t.mode==='preview'){choose();return}
+   if(act==='tripEdit'&&(t.mode==='preview'||t.mode==='guide')){
+    const guiding=t.mode==='guide';
+    beginEdit(t);
+    choose(guiding?'已停止导航，可调整剩余站点。':'');
+    return;
+   }
    if(act==='tripShare'&&t.mode==='preview'){
     wishes.rememberTrip(t.plan,!t.start);
     t.mode='share';s.sheetHeight=0;render();return;
@@ -266,18 +332,29 @@
    if(act==='tripRetry'&&t.mode==='guide'){locating.retry();return}
    if(t.mode!=='choose')return;
    const list=reconcile(t),visible=scope(t,list);
-   if(act==='tripPlan'){compute();return}
+   if(act==='tripPlan'){
+    const previous=t.previous;
+    if(previous&&previous.start===t.start&&previous.plan.order.length===t.ids.size&&
+       previous.plan.order.every(p=>t.ids.has(p.id)))restorePreview(t);
+    else if(t.ids.size)compute();
+    return;
+   }
    t.message='';
    if(act==='tripHall'){
     t.hall=Number(id);s.page=1;render();return;
    }
+   if(act==='tripHere'&&!t.start)return;
    t.keepOrder=false;
    if(act==='tripHere')t.start=null;
    else if(act==='tripClear')t.ids.clear();
    else if(act==='tripAll'){
     const remove=visible.every(p=>t.ids.has(p.id));
-    for(const p of visible)remove?t.ids.delete(p.id):t.ids.add(p.id);
+    for(const p of visible){
+     t.candidates.add(p.id);
+     if(remove)t.ids.delete(p.id);else t.ids.add(p.id);
+    }
    }else if(list.some(p=>p.id===id)){
+    t.candidates.add(id);
     if(act==='tripFirst'){t.start=t.start===id?null:id;t.ids.add(id)}
     else if(act==='tripToggle')t.ids.has(id)?t.ids.delete(id):t.ids.add(id);
    }
@@ -291,13 +368,20 @@
    return '<span class="tripName"><b>'+esc(name)+'</b><small>'+esc(sub||label(hallOf(p)))+'</small>'+
     (note?'<em>'+esc(note)+'</em>':'')+'</span>';
   }
+  function pickRow(p){
+   if(!fixed(p))return '';
+   const selected=current().ids.has(p.id);
+   return '<button data-act="tripPick" data-id="'+esc(p.id)+'" class="tripPick"'+(selected?' disabled':'')+'>'+
+    placeText(p)+'<span>'+(selected?ico('check')+'已在路线':ico('plus')+'添加')+'</span></button>';
+  }
+  const addButton=()=>btn('tripAdd',ico('plus')+'添加地点','mini tripAdd');
   function selectPage(t){
    const list=reconcile(t),visible=scope(t,list),count=t.ids.size;
    const halls=Array.from(new Set(list.map(hallOf))).sort((a,b)=>a-b);
    const tabs=halls.length>1?bar([-1,...halls].map(h=>[String(h),label(h)]),'tripHall',t.hall):'';
    const checked=visible.length&&visible.every(p=>t.ids.has(p.id));
    const selectAll=list.length?btn('tripAll',t.hall===-1?(checked?'取消全选':'全选'):(checked?'取消本区':'全选本区'),'mini'):'';
-   const top=head('选择心愿',selectAll);
+   const top=head('调整地点',selectAll+addButton());
    s.featured=list.filter(p=>t.ids.has(p.id)).slice(0,80);
    const lead=t.start?'起点 · '+(M.index[t.start].code||M.nav.title(M.index[t.start])):'自动选首站';
    const summary='<div class="tripHint"><b>已选 '+count+' 站</b><span role="status">'+esc(lead)+'</span>'+
@@ -317,7 +401,7 @@
     }
     limit-=group.length;
    }
-   if(!list.length)content='<p class="subtitle">本场还没有可规划的心愿。</p>';
+   if(!list.length)content='<p class="subtitle">可搜索本场地点添加到路线。</p>';
    if(visible.length>PAGE*s.page)content+=btn('more','查看更多'+ico('right'),'action');
    return top+tabs+wrap(summary+warning(t)+content)+buttons(
     btn('tripClear','清空选择','gray')+
@@ -330,9 +414,11 @@
    for(let i=begin;i<end;i++){
     const p=order[i],start=i===0,last=i===order.length-1;
     const desc=start?(t.start?'起点':'首站'):Math.round(legs[i-1].dist)+' 米';
-    html+=btn('tripSpot','<span class="tripNum">'+(i+1)+'</span>'+placeText(p)+
+    const stop=btn('tripSpot','<span class="tripNum">'+(i+1)+'</span>'+placeText(p)+
      '<small>'+desc+'</small>'+ico('right'),'tripStop'+(start?' origin':last?' destination':'')+
      (t.focus===p.id?' pointed':''),p.id,'第 '+(i+1)+' 站，'+M.nav.title(p)+'，'+desc);
+    html+=t.mode==='preview'?'<div class="tripRow">'+stop+
+     btn('tripRemove',ico('minus'),'tripRemove',p.id,'从路线移除 '+M.nav.title(p))+'</div>':stop;
    }
    return html+'</div>'+(end<order.length?btn('more','查看更多'+ico('right'),'action'):'');
   }
@@ -367,7 +453,8 @@
     if(t.start&&!last)content+=stations(t,1);
    }
    const actions=t.fallback?btn('overview','全程','gray')+btn('navStop','结束导航','accent'):nav.footer(s,btn,ico);
-   return top+wrap(picker+content)+buttons(actions);
+   const edit=btn('tripEdit',ico('editWish')+'调整剩余站点','mini tripGuideEdit',null,'停止导航并调整剩余站点');
+   return top+wrap(picker+content+edit)+buttons(actions);
   }
   function page(){
    const t=current();
@@ -391,10 +478,11 @@
    const hint=count===1?'开始导航后，从当前位置前往所选地点。':t.start?'预览只计站间距离，开始导航后先去指定起点。':
     '从当前位置出发，开始导航时自动安排首站。';
    const startButton=canStart()?btn('navStart',ico('go')+(loc.upgrade?'用 HTTPS 导航':'开始导航'),'accent'):'';
-   return top+wrap(picker+summary+preferences(s)+warning(t)+'<p class="tripNote">'+hint+'</p>'+stations(t))+
+   const tools='<div class="tripTools"><p class="tripNote">'+hint+'</p>'+addButton()+'</div>';
+   return top+wrap(picker+summary+preferences(s)+warning(t)+tools+stations(t))+
     buttons(btn('tripEdit','调整地点','gray')+btn('overview','全程','gray')+startButton);
   }
-  return {action,update,changed,restoreLink,goBack,dispose,start,reached,refresh,page,preview,open};
+  return {action,update,changed,restoreLink,goBack,dispose,start,reached,refresh,page,preview,open,canEditWalk,pickRow};
  }
  W.CPTrip={create};
 })(window);

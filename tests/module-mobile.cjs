@@ -168,6 +168,26 @@ async function exercise(browser,engine,origin){
   assert.equal(await text('[data-act=to] b'),'南H08');
   await tap('navStop');
   await button('navStart').waitFor();
+  // Editing the imported walk must use this event's catalog and gate rules.
+  // The same hall number is exit-only in CP33 but bidirectional here.
+  await tap('tripEdit');
+  await tap('tripAdd');
+  await p.locator('#search').fill('西北贵宾入口');
+  await tap('tripPick','star-vip');
+  await tap('tripFirst','star-vip');
+  await tap('tripPlan');
+  await button('tripRemove','北区A03').waitFor();
+  assert.deepEqual(await ids('tripSpot'),['star-vip','北区A03','南H08']);
+  await tap('tripRemove','北区A03');
+  await button('routeShare').waitFor();
+  await tap('routeShare');
+  const edited=await p.locator('#routeCode').inputValue();
+  assert.match(edited,/^DEMO26\.R1\./);
+  assert.deepEqual(await p.evaluate(code=>CPWish.dictionary(MapCP.index).decodeRoute(code).ids,edited),
+    ['star-vip','南H08']);
+  await tap('back');
+  await tap('back');
+  assert.deepEqual(await ids('wishDone'),['ink']);
   assert.deepEqual(errors,[]);
   await ctx.close();
   console.log(engine,browser.version(),'CP33 / DEMO26 event switching and offline navigation passed');
